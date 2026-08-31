@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TasteTrack
+
+TasteTrack is a SaaS-based Cafe Business Intelligence and Predictive Analytics platform for cafes and growing food businesses in Nepal. It is analytics-first rather than POS-first: operational modules exist to support cleaner cafe data, better dashboards, and future forecasting.
+
+## Technology Stack
+
+- Next.js App Router
+- React
+- TypeScript
+- Tailwind CSS
+- Firebase, Firestore, Firebase Authentication, Firebase Storage
+- Recharts
+- Lucide React
+- Vercel-ready deployment structure
 
 ## Getting Started
 
-First, run the development server:
+Install dependencies:
+
+```bash
+npm install
+```
+
+Create a local environment file:
+
+```bash
+cp .env.example .env.local
+```
+
+Fill in the Firebase public environment variables in `.env.local`. Do not commit `.env.local`.
+
+Run the development server:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Environment Variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+NEXT_PUBLIC_FIREBASE_API_KEY=
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=
+NEXT_PUBLIC_FIREBASE_APP_ID=
+```
 
-## Learn More
+## Project Structure
 
-To learn more about Next.js, take a look at the following resources:
+```text
+src/
+  app/                 App Router routes and route groups
+  components/          Reusable UI, layout, analytics, and navigation components
+  config/              Role and navigation configuration
+  constants/           Shared constants
+  data/mock/           Small frontend-only sample data
+  hooks/               Reusable React hooks
+  lib/firebase/        Firebase initialization
+  types/               Shared TypeScript domain types
+  utils/               General helpers
+docs/                  Project and architecture documentation
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Current Milestone
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+This repository currently contains the project foundation and UI/UX refinement milestone: routes, shell layouts, shared types, Firebase initialization, role-aware navigation, reusable UI components, polished public pages, NPR pricing, demo dashboards, analytics previews, and architecture documentation.
 
-## Deploy on Vercel
+## Future Modules
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Future milestones will add cafe onboarding, authentication flows, role enforcement, subscriptions, POS, orders, bills, customer analytics, product analytics, inventory analytics, review analytics, ambience analytics, profitability analytics, historical imports, aggregation jobs, reports, and predictive analytics.
