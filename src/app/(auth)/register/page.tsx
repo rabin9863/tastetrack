@@ -1,69 +1,101 @@
+"use client";
+
 import Link from "next/link";
-import { ArrowRight, Building2 } from "lucide-react";
-import { buttonStyles } from "@/components/ui/Button";
+import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { Building2 } from "lucide-react";
+import { AuthLoadingState } from "@/components/auth/AuthLoadingState";
+import { AccountState } from "@/components/auth/AccountState";
+import { PublicHeader } from "@/components/layout/PublicHeader";
+import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
-import { PublicHeader } from "@/components/layout/PublicHeader";
+import { getRoleConfig } from "@/config/roles";
+import { useAuth } from "@/providers/AuthProvider";
+import { ensureUserProfile, getFriendlyAuthError, registerWithEmail } from "@/services/authService";
+import { normalizeNepalPhoneNumber } from "@/utils/phone";
 
 export default function RegisterPage() {
+  const router = useRouter();
+  const { user, role, accessStatus, isLoading, refreshProfile } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isLoading || isSubmitting || !user) return;
+    if (role) router.replace(getRoleConfig(role).homePath);
+    else if (accessStatus === "no_role") router.replace("/onboarding");
+  }, [accessStatus, isLoading, isSubmitting, role, router, user]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") ?? "").trim();
+    const phone = String(form.get("phone") ?? "").trim();
+    const normalized = phone ? normalizeNepalPhoneNumber(phone) : null;
+    if (name.length < 2 || (normalized && !normalized.isValid)) {
+      setError(name.length < 2 ? "Enter your name." : normalized?.error ?? "Enter a valid phone number.");
+      return;
+    }
+    setError(null);
+    setIsSubmitting(true);
+
+    try {
+      const account = user ?? (await registerWithEmail(
+        String(form.get("email")), String(form.get("password")),
+      )).user;
+      await ensureUserProfile(account, name, normalized?.normalized ?? null);
+      await refreshProfile();
+    } catch (error) {
+      setError(getFriendlyAuthError(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  if (!isSubmitting && (isLoading || role || (user && accessStatus === "no_role"))) {
+    return <AuthLoadingState message="Preparing your account" />;
+  }
+  if (user && !isSubmitting && accessStatus !== "missing_profile") return <AccountState />;
+
   return (
-    <div className="min-h-screen bg-[var(--background)]">
+    <div className="min-h-screen bg-slate-50">
       <PublicHeader />
-      <main className="mx-auto grid max-w-5xl gap-8 px-4 py-14 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
-        <section className="space-y-5">
-          <div className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-[var(--primary-soft)] text-[var(--primary)]">
-            <Building2 className="h-6 w-6" aria-hidden="true" />
+      <main className="mx-auto grid max-w-4xl gap-10 px-5 py-16 md:grid-cols-2">
+        <section>
+          <div className="grid size-12 place-items-center rounded-xl bg-red-50 text-red-700">
+            <Building2 className="size-6" aria-hidden="true" />
           </div>
-          <div className="space-y-3">
-            <h1 className="text-3xl font-semibold tracking-normal text-[var(--foreground)]">
-              Start setting up your cafe workspace
-            </h1>
-            <p className="text-sm leading-6 text-[var(--muted-foreground)]">
-              This registration interface prepares for cafe owner onboarding. Firebase
-              Auth and phone OTP will be connected in a later milestone.
-            </p>
-          </div>
+          <h1 className="mt-5 text-4xl font-semibold tracking-tight text-slate-950">Set up your cafe workspace</h1>
+          <p className="mt-4 text-sm leading-6 text-slate-600">Create an account with email and continue to cafe setup.</p>
         </section>
-        <Card className="w-full">
+        <Card>
           <CardHeader>
-            <CardTitle>Register</CardTitle>
-            <CardDescription>
-              Signup UI placeholder for future phone-number-based registration.
-            </CardDescription>
+            <CardTitle>{user ? "Complete your profile" : "Create your account"}</CardTitle>
+            <CardDescription>{user?.email ?? "Use an email address you can access."}</CardDescription>
           </CardHeader>
           <CardContent>
-            <form className="space-y-4">
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Name</span>
-                <Input autoComplete="name" placeholder="Cafe Owner" type="text" />
+            <form className="space-y-4" onSubmit={submit}>
+              <label className="block space-y-1.5 text-sm font-medium">Full name
+                <Input name="name" autoComplete="name" required minLength={2} maxLength={100} />
               </label>
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Phone Number</span>
-                <Input autoComplete="tel" placeholder="+977 98XXXXXXXX" type="tel" />
+              {!user && (
+                <>
+                  <label className="block space-y-1.5 text-sm font-medium">Email
+                    <Input name="email" type="email" autoComplete="email" required maxLength={254} />
+                  </label>
+                  <label className="block space-y-1.5 text-sm font-medium">Password
+                    <Input name="password" type="password" autoComplete="new-password" required minLength={6} />
+                  </label>
+                </>
+              )}
+              <label className="block space-y-1.5 text-sm font-medium">Mobile number (optional)
+                <Input name="phone" type="tel" autoComplete="tel" placeholder="+977 98XXXXXXXX" />
               </label>
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Cafe Name</span>
-                <Input autoComplete="organization" placeholder="Your Cafe Name" type="text" />
-              </label>
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Email</span>
-                <Input autoComplete="email" placeholder="owner@example.com" type="email" />
-              </label>
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Password</span>
-                <Input autoComplete="new-password" placeholder="••••••••" type="password" />
-              </label>
-              <button className={buttonStyles({ className: "w-full" })} type="button">
-                Start Free Trial
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
+              {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+              <Button type="submit" className="w-full" disabled={isSubmitting}>{isSubmitting ? "Saving account…" : "Continue"}</Button>
             </form>
-            <p className="mt-5 text-center text-sm text-[var(--muted-foreground)]">
-              Already registered?{" "}
-              <Link className="font-medium text-[var(--foreground)] hover:text-[var(--primary)]" href="/login">
-                Login
-              </Link>
-            </p>
+            {!user && <p className="mt-4 text-center text-sm text-slate-600">Already registered? <Link href="/login" className="font-semibold text-red-700">Sign in</Link></p>}
           </CardContent>
         </Card>
       </main>

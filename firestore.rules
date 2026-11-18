@@ -1,0 +1,183 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function activeProfile() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == "active";
+    }
+    function superAdmin() {
+      return activeProfile()
+        && get(/databases/$(database)/documents/platformUsers/$(request.auth.uid)).data.status == "active"
+        && get(/databases/$(database)/documents/platformUsers/$(request.auth.uid)).data.role == "super_admin";
+    }
+    function member(cafeId) {
+      let id = cafeId + "__" + request.auth.uid;
+      return get(/databases/$(database)/documents/cafeMemberships/$(id)).data;
+    }
+    function hasMembership(cafeId, roles) {
+      return activeProfile()
+        && member(cafeId).userId == request.auth.uid
+        && member(cafeId).cafeId == cafeId
+        && member(cafeId).status == "active"
+        && member(cafeId).role in roles;
+    }
+    function cafePath(cafeId) {
+      return /databases/$(database)/documents/cafes/$(cafeId);
+    }
+    function canOpenCafe(cafeId) {
+      let cafe = get(cafePath(cafeId)).data;
+      return cafe.status == "active"
+        || (cafe.status == "pending" && cafe.ownerUserId == request.auth.uid);
+    }
+    function manager(cafeId) {
+      return hasMembership(cafeId, ["cafe_owner", "cafe_admin"]) && canOpenCafe(cafeId);
+    }
+    function onboarding(cafeId) {
+      return isSelf(cafeId) && activeProfile()
+        && !exists(cafePath(cafeId))
+        && existsAfter(cafePath(cafeId))
+        && getAfter(cafePath(cafeId)).data.ownerUserId == request.auth.uid
+        && getAfter(cafePath(cafeId)).data.status == "pending";
+    }
+    function optionalText(data, key, maxLength) {
+      return !(key in data) || data[key] == null
+        || (data[key] is string && data[key].size() <= maxLength);
+    }
+    function newTimestamps(data) {
+      return data.createdAt == request.time && data.updatedAt == request.time;
+    }
+    function validPlanPrice(data) {
+      return (data.planId == "starter" && data.priceNpr == 1499)
+        || (data.planId == "growth" && data.priceNpr == 2999)
+        || (data.planId == "pro" && data.priceNpr == 5999)
+        || (data.planId == "enterprise" && data.priceNpr == null);
+    }
+    function validNewCafe(cafeId) {
+      let data = request.resource.data;
+      let ownerMembership = cafeId + "__" + cafeId;
+      return data.keys().hasOnly([
+          "name", "phone", "email", "address", "province", "district",
+          "municipality", "businessType", "ownerUserId", "status", "createdAt", "updatedAt"
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && optionalText(data, "phone", 30) && optionalText(data, "email", 254)
+        && optionalText(data, "address", 250) && optionalText(data, "province", 60)
+        && optionalText(data, "district", 100) && optionalText(data, "municipality", 100)
+        && optionalText(data, "businessType", 60) && newTimestamps(data)
+        && !exists(/databases/$(database)/documents/branches/$(cafeId))
+        && !exists(/databases/$(database)/documents/cafeMemberships/$(ownerMembership))
+        && !exists(/databases/$(database)/documents/subscriptions/$(cafeId))
+        && getAfter(/databases/$(database)/documents/branches/$(cafeId)).data.cafeId == cafeId
+        && getAfter(/databases/$(database)/documents/cafeMemberships/$(ownerMembership)).data.cafeId == cafeId
+        && getAfter(/databases/$(database)/documents/subscriptions/$(cafeId)).data.cafeId == cafeId;
+    }
+    function validPrimaryBranch(cafeId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          "cafeId", "name", "phone", "address", "province", "district",
+          "status", "isPrimary", "createdAt", "updatedAt"
+        ])
+        && data.cafeId == cafeId && data.isPrimary == true && data.status == "active"
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && optionalText(data, "phone", 30) && optionalText(data, "address", 250)
+        && optionalText(data, "province", 60) && optionalText(data, "district", 100)
+        && newTimestamps(data);
+    }
+    function validOwnerMembership(id) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          "userId", "cafeId", "role", "status", "branchIds", "createdAt", "updatedAt"
+        ])
+        && data.userId == request.auth.uid && data.userId == data.cafeId
+        && id == data.cafeId + "__" + data.userId
+        && data.role == "cafe_owner" && data.status == "active"
+        && data.branchIds == [data.cafeId] && newTimestamps(data);
+    }
+    function validNewTrial(cafeId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          "cafeId", "planId", "status", "priceNpr", "startDate", "createdAt", "updatedAt"
+        ])
+        && data.cafeId == cafeId && data.status == "trial"
+        && data.startDate == request.time && validPlanPrice(data) && newTimestamps(data);
+    }
+
+    match /users/{uid} {
+      allow get: if isSelf(uid) || superAdmin();
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasOnly([
+          "uid", "displayName", "email", "phoneNumber", "status", "createdAt", "updatedAt"
+        ])
+        && request.resource.data.uid == uid && request.resource.data.status == "active"
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2 && request.resource.data.displayName.size() <= 100
+        && request.resource.data.email == request.auth.token.email
+        && optionalText(request.resource.data, "phoneNumber", 20)
+        && newTimestamps(request.resource.data);
+      allow update: if isSelf(uid) && resource.data.status == "active"
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "displayName", "phoneNumber", "avatarUrl", "updatedAt"
+        ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2 && request.resource.data.displayName.size() <= 100
+        && optionalText(request.resource.data, "phoneNumber", 20)
+        && optionalText(request.resource.data, "avatarUrl", 2048)
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /platformUsers/{uid} {
+      allow get: if isSelf(uid) || superAdmin();
+    }
+
+    match /cafeMemberships/{id} {
+      allow get, list: if signedIn() && (
+        resource.data.userId == request.auth.uid || superAdmin() || manager(resource.data.cafeId)
+      );
+      allow create: if signedIn() && validOwnerMembership(id) && onboarding(request.resource.data.cafeId);
+    }
+
+    match /cafeCustomerRelationships/{id} {
+      allow get, list: if signedIn() && (resource.data.userId == request.auth.uid || superAdmin());
+    }
+
+    match /cafes/{cafeId} {
+      allow get: if superAdmin() || (activeProfile() && (isSelf(cafeId)
+        || hasMembership(cafeId, ["cafe_owner", "cafe_admin", "cafe_staff"])));
+      allow list: if superAdmin();
+      allow create: if onboarding(cafeId) && validNewCafe(cafeId);
+      allow update: if superAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "updatedAt"])
+        && request.resource.data.status in ["active", "suspended"]
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /branches/{branchId} {
+      allow get: if superAdmin() || manager(resource.data.cafeId)
+        || (hasMembership(resource.data.cafeId, ["cafe_staff"])
+          && canOpenCafe(resource.data.cafeId)
+          && branchId in member(resource.data.cafeId).branchIds);
+      allow list: if superAdmin() || manager(resource.data.cafeId);
+      allow create: if onboarding(branchId) && validPrimaryBranch(branchId);
+    }
+
+    match /subscriptions/{cafeId} {
+      allow get: if superAdmin() || (hasMembership(cafeId, ["cafe_owner", "cafe_admin", "cafe_staff"])
+        && canOpenCafe(cafeId));
+      allow list: if superAdmin();
+      allow create: if onboarding(cafeId) && validNewTrial(cafeId);
+      allow update: if superAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["planId", "priceNpr", "status", "updatedAt"])
+        && validPlanPrice(request.resource.data)
+        && (request.resource.data.status == resource.data.status
+          || request.resource.data.status in ["active", "suspended"])
+        && request.resource.data.updatedAt == request.time;
+    }
+  }
+}

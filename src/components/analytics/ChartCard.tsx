@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import {
   Area,
   AreaChart,
@@ -35,7 +36,13 @@ function formatChartValue(value: unknown, prefix: string) {
   return `${prefix}${new Intl.NumberFormat("en-NP").format(value)}`;
 }
 
+const compactValues = new Intl.NumberFormat("en-NP", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
 export function ChartCard({ title, description, data, valuePrefix = "" }: ChartCardProps) {
+  const gradientId = useId();
   return (
     <Card>
       <CardHeader>
@@ -45,9 +52,9 @@ export function ChartCard({ title, description, data, valuePrefix = "" }: ChartC
       <CardContent>
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data} margin={{ left: -18, right: 8, top: 8, bottom: 0 }}>
+            <AreaChart data={data} margin={{ left: 0, right: 10, top: 8, bottom: 0 }}>
               <defs>
-                <linearGradient id="tasteTrackChart" x1="0" x2="0" y1="0" y2="1">
+                <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
                   <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.28} />
                   <stop offset="95%" stopColor="var(--primary)" stopOpacity={0.02} />
                 </linearGradient>
@@ -67,7 +74,8 @@ export function ChartCard({ title, description, data, valuePrefix = "" }: ChartC
                 axisLine={false}
                 tickLine={false}
                 tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                tickFormatter={(value) => formatChartValue(value, valuePrefix)}
+                width={valuePrefix ? 74 : 44}
+                tickFormatter={(value) => `${valuePrefix}${compactValues.format(value)}`}
               />
               <Tooltip
                 contentStyle={{
@@ -79,7 +87,8 @@ export function ChartCard({ title, description, data, valuePrefix = "" }: ChartC
               />
               <Area
                 dataKey="value"
-                fill="url(#tasteTrackChart)"
+                fill={`url(#${gradientId})`}
+                isAnimationActive={false}
                 stroke="var(--primary)"
                 strokeWidth={2}
                 type="monotone"

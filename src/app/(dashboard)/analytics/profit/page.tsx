@@ -1,6 +1,11 @@
-import { AnalyticsPage } from "@/components/layout/AnalyticsPage";
-import { analyticsPages } from "@/data/mock/analytics";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 
-export default function ProfitAnalyticsPage() {
-  return <AnalyticsPage data={analyticsPages.profit} />;
+export default function WorkspacePage() {
+  return (
+    <>
+      <PageHeader title="Profit analytics" />
+      <EmptyState title="No profit analytics" description="Profitability will appear once cost and sales data become available." />
+    </>
+  );
 }

@@ -1,9 +1,9 @@
-import { DashboardShell } from "@/components/layout/DashboardShell";
+import { ProtectedDashboardLayout } from "@/components/layout/ProtectedDashboardLayout";
 
 export default function CafeDashboardLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  return <DashboardShell role="cafe_owner">{children}</DashboardShell>;
+  return <ProtectedDashboardLayout>{children}</ProtectedDashboardLayout>;
 }

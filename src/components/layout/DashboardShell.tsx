@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { MobileNavigation } from "@/components/layout/MobileNavigation";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
+import { useAuth } from "@/providers/AuthProvider";
 import type { UserRole } from "@/types";
 
 interface DashboardShellProps {
@@ -13,9 +15,22 @@ interface DashboardShellProps {
 
 export function DashboardShell({ role, children }: DashboardShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
+  const router = useRouter();
+  const { isAuthenticated, signOut } = useAuth();
+
+  async function handleSignOut() {
+    setSignOutError(false);
+    try {
+      await signOut();
+      router.replace("/login");
+    } catch {
+      setSignOutError(true);
+    }
+  }
 
   return (
-    <div className="flex min-h-screen bg-[var(--surface-muted)]">
+    <div className="flex min-h-screen bg-slate-50">
       <Sidebar role={role} />
       <MobileNavigation
         open={mobileNavOpen}
@@ -23,9 +38,16 @@ export function DashboardShell({ role, children }: DashboardShellProps) {
         onClose={() => setMobileNavOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar role={role} onMenuClick={() => setMobileNavOpen(true)} />
+        <Topbar
+          role={role}
+          onMenuClick={() => setMobileNavOpen(true)}
+          onSignOut={isAuthenticated ? handleSignOut : undefined}
+        />
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto w-full max-w-7xl space-y-6">{children}</div>
+          <div className="mx-auto w-full max-w-7xl space-y-6">
+            {signOutError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">Unable to sign out. Please try again.</p>}
+            {children}
+          </div>
         </main>
       </div>
     </div>

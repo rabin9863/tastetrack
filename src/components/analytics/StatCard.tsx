@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { Activity } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/Card";
+import { Card } from "@/components/ui/Card";
 
 interface StatCardProps {
   label: string;
@@ -12,7 +12,7 @@ interface StatCardProps {
 export function StatCard({ label, value, helper, icon: Icon = Activity }: StatCardProps) {
   return (
     <Card>
-      <CardContent className="p-5">
+      <div className="p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-2">
             <p className="text-sm font-medium text-[var(--muted-foreground)]">{label}</p>
@@ -25,7 +25,7 @@ export function StatCard({ label, value, helper, icon: Icon = Activity }: StatCa
         {helper ? (
           <p className="mt-4 text-sm leading-6 text-[var(--muted-foreground)]">{helper}</p>
         ) : null}
-      </CardContent>
+      </div>
     </Card>
   );
 }

@@ -1,3 +1,5 @@
+import { formatPlanPrice, plans, type PlanId } from "@/config/plans";
+
 export interface PricingPlan {
   name: string;
   priceLabel: string;
@@ -11,15 +13,13 @@ export interface PricingPlan {
   ctaHref: string;
 }
 
-export const pricingPlans: PricingPlan[] = [
-  {
-    name: "Starter",
-    priceLabel: "NPR 1,499",
+const planMarketing: Record<PlanId, Omit<PricingPlan, "name" | "priceLabel">> = {
+  starter: {
     period: "/ month",
     positioning: "For small cafes getting started with digital business insights.",
     availableFeatures: [
-      "1 cafe branch",
-      "Up to 5 staff accounts",
+      `${plans.starter.limits.branches} cafe branch`,
+      `Up to ${plans.starter.limits.staff} staff accounts`,
       "Cafe dashboard",
       "POS interface",
       "Order management",
@@ -32,7 +32,7 @@ export const pricingPlans: PricingPlan[] = [
       "Basic product analytics",
       "Basic customer overview",
       "Basic expense tracking",
-      "3 months analytics history",
+      `${plans.starter.limits.analyticsHistoryMonths} months analytics history`,
       "Standard reports",
       "Basic data export",
       "Email/support access",
@@ -42,16 +42,14 @@ export const pricingPlans: PricingPlan[] = [
     cta: "Start with Starter",
     ctaHref: "/register",
   },
-  {
-    name: "Growth",
-    priceLabel: "NPR 2,999",
+  growth: {
     period: "/ month",
     badge: "Most Popular",
     positioning: "For growing cafes that need deeper operational and customer insight.",
     availableFeatures: [
       "Everything in Starter",
-      "Up to 3 branches",
-      "Up to 20 staff accounts",
+      `Up to ${plans.growth.limits.branches} branches`,
+      `Up to ${plans.growth.limits.staff} staff accounts`,
       "Advanced sales analytics",
       "Hourly sales analysis",
       "Day-of-week analysis",
@@ -71,7 +69,7 @@ export const pricingPlans: PricingPlan[] = [
       "Staff operational analytics",
       "Review analytics",
       "Historical data import support",
-      "12 months analytics history",
+      `${plans.growth.limits.analyticsHistoryMonths} months analytics history`,
       "Advanced reports",
       "CSV data export",
       "Priority onboarding",
@@ -80,9 +78,7 @@ export const pricingPlans: PricingPlan[] = [
     cta: "Choose Growth",
     ctaHref: "/register",
   },
-  {
-    name: "Pro",
-    priceLabel: "NPR 5,999",
+  pro: {
     period: "/ month",
     positioning:
       "For established cafes and growing cafe groups that want advanced business intelligence.",
@@ -118,9 +114,7 @@ export const pricingPlans: PricingPlan[] = [
     cta: "Choose Pro",
     ctaHref: "/register",
   },
-  {
-    name: "Enterprise",
-    priceLabel: "Custom Pricing",
+  enterprise: {
     positioning:
       "For cafe chains and organizations requiring larger-scale deployment and tailored support.",
     availableFeatures: [
@@ -145,10 +139,18 @@ export const pricingPlans: PricingPlan[] = [
     cta: "Contact Sales",
     ctaHref: "/demo",
   },
-];
+};
+
+export const pricingPlans: PricingPlan[] = Object.values(plans)
+  .filter((plan) => plan.isPublic)
+  .map((plan) => ({
+    ...planMarketing[plan.id],
+    name: plan.name,
+    priceLabel: formatPlanPrice(plan.monthlyPriceNpr),
+  }));
 
 export const pricingDisclaimer =
   "Plan features and limits may evolve as TasteTrack moves through development and pilot testing.";
 
 export const featureEnforcementNote =
-  "Production feature enforcement will be implemented in a later milestone.";
+  "Plan access is applied in the cafe workspace. Operational features remain planned.";

@@ -66,8 +66,8 @@ docs/                  Project and architecture documentation
 
 ## Current Milestone
 
-This repository currently contains the project foundation and UI/UX refinement milestone: routes, shell layouts, shared types, Firebase initialization, role-aware navigation, reusable UI components, polished public pages, NPR pricing, demo dashboards, analytics previews, and architecture documentation.
+The current milestone includes Firestore role resolution, cafe onboarding, trial subscriptions, plan entitlements, and platform cafe and subscription management. Read the [Firebase setup](docs/AUTH_SETUP.md) before testing against a cloud project or local emulator.
 
-## Future Modules
+## Future modules
 
-Future milestones will add cafe onboarding, authentication flows, role enforcement, subscriptions, POS, orders, bills, customer analytics, product analytics, inventory analytics, review analytics, ambience analytics, profitability analytics, historical imports, aggregation jobs, reports, and predictive analytics.
+Operational POS and order processing, payment collection, historical import processing, aggregation jobs, and predictive analytics remain planned.

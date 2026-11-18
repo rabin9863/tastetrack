@@ -1,3 +1,6 @@
+import type { Timestamp } from "firebase/firestore";
+import type { PlanId } from "@/config/plans";
+
 export type UserRole =
   | "super_admin"
   | "cafe_owner"
@@ -5,70 +8,105 @@ export type UserRole =
   | "cafe_staff"
   | "customer";
 
-export type SubscriptionStatus = "trial" | "active" | "past_due" | "cancelled";
+export type SubscriptionStatus = "trial" | "active" | "past_due" | "suspended" | "cancelled";
 
-export type CafeStatus = "pending" | "active" | "suspended";
+export type CafeStatus = "pending" | "active" | "suspended" | "rejected";
+
+export type UserStatus = "active" | "disabled";
+
+export type MembershipStatus = "active" | "invited" | "suspended";
+
+export type CustomerRelationshipStatus = "active" | "inactive" | "blocked";
+
+export type FirestoreDate = Timestamp | Date | string | null;
+
+export type PlatformRole = Extract<UserRole, "super_admin">;
+
+export type CafeRole = Extract<UserRole, "cafe_owner" | "cafe_admin" | "cafe_staff">;
 
 export interface UserProfile {
-  id: string;
+  uid: string;
   displayName: string;
-  email: string;
-  phoneNumber?: string;
-  role: UserRole;
-  cafeIds?: string[];
-  activeCafeId?: string;
-  createdAt?: string;
-  updatedAt?: string;
+  phoneNumber?: string | null;
+  email?: string | null;
+  avatarUrl?: string | null;
+  status: UserStatus;
+  createdAt?: FirestoreDate;
+  updatedAt?: FirestoreDate;
 }
 
 export interface Cafe {
   id: string;
   name: string;
-  slug: string;
-  ownerId: string;
+  slug?: string;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  province?: string | null;
+  district?: string | null;
+  municipality?: string | null;
+  panNumber?: string | null;
+  logoUrl?: string | null;
+  coverImageUrl?: string | null;
+  businessType?: string | null;
+  ownerUserId: string;
   status: CafeStatus;
-  activeSubscriptionId?: string;
-  createdAt?: string;
-  updatedAt?: string;
+  createdAt: FirestoreDate;
+  updatedAt: FirestoreDate;
 }
 
 export interface CafeMembership {
   id: string;
-  cafeId: string;
   userId: string;
-  role: Extract<UserRole, "cafe_owner" | "cafe_admin" | "cafe_staff">;
-  branchIds?: string[];
-  isActive: boolean;
-  createdAt?: string;
+  cafeId: string;
+  role: CafeRole;
+  status: MembershipStatus;
+  branchIds: string[];
+  createdAt?: FirestoreDate;
+  updatedAt?: FirestoreDate;
 }
 
-export interface SubscriptionPlan {
+export interface PlatformUser {
+  uid: string;
+  role: PlatformRole;
+  status: UserStatus;
+  createdAt?: FirestoreDate;
+  updatedAt?: FirestoreDate;
+}
+
+export interface CafeCustomerRelationship {
   id: string;
-  name: string;
-  priceMonthly: number;
-  currency: string;
-  maxBranches: number;
-  maxStaff: number;
-  features: string[];
-  isActive: boolean;
+  userId: string;
+  cafeId: string;
+  customerId: string;
+  status: CustomerRelationshipStatus;
+  createdAt?: FirestoreDate;
+  updatedAt?: FirestoreDate;
 }
 
 export interface Subscription {
   id: string;
   cafeId: string;
-  planId: string;
+  planId: PlanId;
   status: SubscriptionStatus;
-  startedAt: string;
-  renewsAt?: string;
-  cancelledAt?: string;
+  startDate: FirestoreDate;
+  renewalDate?: FirestoreDate;
+  trialEndsAt?: FirestoreDate;
+  priceNpr: number | null;
+  createdAt: FirestoreDate;
+  updatedAt: FirestoreDate;
 }
 
 export interface Branch {
   id: string;
   cafeId: string;
   name: string;
-  location?: string;
+  phone?: string | null;
+  address?: string | null;
+  province?: string | null;
+  district?: string | null;
+  status: "active" | "inactive";
   isPrimary: boolean;
-  isActive: boolean;
-  createdAt?: string;
+  createdAt: FirestoreDate;
+  updatedAt: FirestoreDate;
 }

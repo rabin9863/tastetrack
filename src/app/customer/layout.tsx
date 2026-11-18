@@ -1,9 +1,9 @@
-import { DashboardShell } from "@/components/layout/DashboardShell";
+import { ProtectedDashboardLayout } from "@/components/layout/ProtectedDashboardLayout";
 
 export default function CustomerLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  return <DashboardShell role="customer">{children}</DashboardShell>;
+  return <ProtectedDashboardLayout>{children}</ProtectedDashboardLayout>;
 }

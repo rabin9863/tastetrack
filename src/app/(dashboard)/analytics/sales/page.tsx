@@ -1,16 +1,11 @@
-import { BreakdownList } from "@/components/analytics/BreakdownList";
-import { AnalyticsPage } from "@/components/layout/AnalyticsPage";
-import { analyticsPages } from "@/data/mock/analytics";
-import { ownerSalesByHour } from "@/data/mock/dashboard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 
-export default function SalesAnalyticsPage() {
+export default function WorkspacePage() {
   return (
-    <AnalyticsPage data={analyticsPages.sales}>
-      <BreakdownList
-        description="Demo distribution for busy-hour analysis."
-        items={ownerSalesByHour}
-        title="Sales by Hour"
-      />
-    </AnalyticsPage>
+    <>
+      <PageHeader title="Sales analytics" />
+      <EmptyState title="No sales analytics" description="Sales analytics will appear once transaction data becomes available." />
+    </>
   );
 }

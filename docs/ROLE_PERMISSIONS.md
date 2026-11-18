@@ -8,4 +8,4 @@
 | Cafe Staff | Assigned cafe or branch | Access front-of-house workflows such as POS, orders, bills, customers, and menu views. |
 | Customer | Own account | Access personal dashboard, orders, bills, spending, rewards, and profile. |
 
-Production permission checks are not implemented in the foundation milestone. Future work should enforce these permissions in Firebase security rules and server-side application boundaries.
+Route-level permission checks are implemented in `src/config/roles.ts`, `src/config/routeAccess.ts`, and the protected dashboard layouts. Firebase rules are currently conservative and focus on identity, membership, relationship, and platform-role documents. Future backend workflows should add server-side validation around operational writes.

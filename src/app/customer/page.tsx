@@ -1,63 +1,36 @@
-import { Gift, ReceiptText, ShoppingBag, WalletCards } from "lucide-react";
-import { BreakdownList } from "@/components/analytics/BreakdownList";
-import { ChartCard } from "@/components/analytics/ChartCard";
-import { DataTable } from "@/components/analytics/DataTable";
-import { StatCard } from "@/components/analytics/StatCard";
-import { DemoBanner } from "@/components/ui/DemoBanner";
-import { PageHeader } from "@/components/ui/PageHeader";
-import {
-  customerKpis,
-  customerPreferences,
-  customerSpendingTrend,
-  recentCustomerOrders,
-} from "@/data/mock/customer";
+"use client";
 
-const icons = [WalletCards, ShoppingBag, ReceiptText, Gift];
+import Link from "next/link";
+import { ArrowUpRight, Coffee, Gift, ReceiptText, ShoppingBag, WalletCards } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { useAuth } from "@/providers/AuthProvider";
+
+const destinations = [
+  { title: "Bills", href: "/customer/bills", icon: ReceiptText },
+  { title: "Spending", href: "/customer/spending", icon: WalletCards },
+  { title: "Rewards", href: "/customer/rewards", icon: Gift },
+];
 
 export default function CustomerDashboardPage() {
-  const [columns, ...rows] = recentCustomerOrders;
-
+  const { profile } = useAuth();
   return (
-    <div className="space-y-6">
-      <PageHeader
-        description="Demo customer dashboard for personal spending, visits, rewards and recent orders."
-        eyebrow="Customer"
-        title="Customer Dashboard"
-      />
-      <DemoBanner />
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {customerKpis.map((kpi, index) => {
-          const Icon = icons[index];
-          return (
-            <StatCard
-              helper={kpi.helper}
-              icon={Icon}
-              key={kpi.label}
-              label={kpi.label}
-              value={kpi.value}
-            />
-          );
-        })}
+    <>
+      <section className="rounded-[1.5rem] border border-red-100 bg-gradient-to-br from-rose-50 to-white p-6 sm:p-9">
+        <div className="grid size-11 place-items-center rounded-xl bg-white text-red-700 shadow-sm"><Coffee className="size-5" aria-hidden="true" /></div>
+        <h1 className="mt-4 text-4xl font-semibold tracking-tight text-slate-950">Welcome{profile?.displayName ? `, ${profile.displayName}` : ""}</h1>
+        <p className="mt-3 text-sm text-slate-600">Your cafe visits, bills, and rewards in one place.</p>
       </section>
-      <section className="grid gap-5 xl:grid-cols-[1.2fr_0.8fr]">
-        <ChartCard
-          data={customerSpendingTrend}
-          description="Demo spending trend using NPR values."
-          title="Spending Trend"
-          valuePrefix="NPR "
-        />
-        <BreakdownList
-          description="Sample favourite product pattern."
-          items={customerPreferences}
-          title="Favourite Product"
-        />
-      </section>
-      <DataTable
-        columns={columns}
-        description="Demo customer order history. Production data is not connected yet."
-        rows={rows}
-        title="Recent Orders"
-      />
-    </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {destinations.map(({ title, href, icon: Icon }) => (
+          <Link key={href} href={href} className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 font-semibold hover:border-red-300">
+            <Icon className="size-5 text-red-700" aria-hidden="true" />{title}<ArrowUpRight className="ml-auto size-4 text-slate-500" aria-hidden="true" />
+          </Link>
+        ))}
+      </div>
+      <div className="grid gap-4 md:grid-cols-[1.4fr_1fr]">
+        <EmptyState icon={ShoppingBag} title="No recent visits" description="Visits and orders will appear here after activity is recorded at a connected cafe." />
+        <EmptyState icon={Coffee} title="Favourite items" description="Your frequently ordered items will appear here after your first visits." />
+      </div>
+    </>
   );
 }
