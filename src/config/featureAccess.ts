@@ -23,5 +23,5 @@ const routeFeatures: Readonly<Record<string, PlanFeature>> = {
 };
 
 export function getRouteFeature(path: string) {
-  return routeFeatures[path];
+  return routeFeatures[path] ?? routeFeatures[`/${path.split("/")[1]}`];
 }

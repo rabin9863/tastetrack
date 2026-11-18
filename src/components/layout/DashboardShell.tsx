@@ -30,7 +30,7 @@ export function DashboardShell({ role, children }: DashboardShellProps) {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="workspace-dashboard flex min-h-screen bg-slate-50">
       <Sidebar role={role} />
       <MobileNavigation
         open={mobileNavOpen}
@@ -43,8 +43,8 @@ export function DashboardShell({ role, children }: DashboardShellProps) {
           onMenuClick={() => setMobileNavOpen(true)}
           onSignOut={isAuthenticated ? handleSignOut : undefined}
         />
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto w-full max-w-7xl space-y-6">
+        <main className="workspace-main flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="workspace-content mx-auto w-full max-w-7xl space-y-6">
             {signOutError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">Unable to sign out. Please try again.</p>}
             {children}
           </div>

@@ -1,3 +1,5 @@
-import { createPlannedModulePage } from "@/components/layout/PlannedModulePage";
+import { SalesHistory } from "@/components/operations/SalesHistory";
 
-export default createPlannedModulePage("bills");
+export default function BillsPage() {
+  return <SalesHistory kind="bills" />;
+}

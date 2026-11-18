@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 type ReadState<T> =
-  | { status: "loading" | "error"; data: null }
-  | { status: "ready"; data: T };
+  | { status: "loading"; data: null; error?: undefined }
+  | { status: "error"; data: null; error: unknown }
+  | { status: "ready"; data: T; error?: undefined };
 
 export function useWorkspaceRead<T>(read: () => Promise<T>) {
   const [attempt, setAttempt] = useState(0);
@@ -17,7 +18,7 @@ export function useWorkspaceRead<T>(read: () => Promise<T>) {
       if (current) setResult({ read, attempt, state: { status: "ready", data } });
     }).catch((error: unknown) => {
       if (process.env.NODE_ENV === "development") console.warn("TasteTrack workspace read", error);
-      if (current) setResult({ read, attempt, state: { status: "error", data: null } });
+      if (current) setResult({ read, attempt, state: { status: "error", data: null, error } });
     });
     return () => { current = false; };
   }, [attempt, read]);

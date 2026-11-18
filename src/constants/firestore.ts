@@ -21,3 +21,11 @@ export const INVENTORY_ITEMS_COLLECTION = "inventoryItems";
 export const BRANCH_INVENTORY_COLLECTION = "branchInventory";
 export const BRANCH_STOCK_COLLECTION = "items";
 export const INVENTORY_TRANSACTIONS_COLLECTION = "inventoryTransactions";
+<<<<<<< Updated upstream
+=======
+
+export const ORDERS_COLLECTION = "orders";
+export const BILLS_COLLECTION = "bills";
+export const SALES_COUNTERS_COLLECTION = "salesCounters";
+export const MENU_ITEM_INGREDIENTS_COLLECTION = "menuItemIngredients";
+>>>>>>> Stashed changes

@@ -36,6 +36,7 @@ const routeAccessRules: RouteAccessRule[] = [
   { prefix: "/data-import", permission: "imports:manage" },
   { prefix: "/reports", permission: "reports:view" },
   { prefix: "/branches", permission: "branches:manage" },
+  { prefix: "/profile", permission: "staff:profile:view" },
   { prefix: "/staff", permission: "staff:manage" },
   { prefix: "/expenses", permission: "expenses:view" },
   { prefix: "/inventory", permission: "inventory:view" },

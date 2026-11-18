@@ -1,0 +1,110 @@
+import type { FirestoreDate } from "@/types";
+
+export const paymentMethods = {
+  cash: "Cash",
+  digital_wallet: "Digital Wallet",
+  qr_bank: "QR / Bank",
+  card: "Card",
+} as const;
+
+export const orderTypes = { dine_in: "Dine In", takeaway: "Takeaway" } as const;
+export const orderStatuses = {
+  draft: "Draft", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled",
+} as const;
+
+export type PaymentMethod = keyof typeof paymentMethods;
+export type OrderType = keyof typeof orderTypes;
+export type OrderStatus = keyof typeof orderStatuses;
+export type PaymentStatus = "unpaid" | "paid" | "cancelled";
+export type DiscountType = "fixed" | "percentage";
+
+export interface SaleDiscount {
+  type: DiscountType;
+  value: number;
+}
+
+export interface OrderItemSnapshot {
+  menuItemId: string;
+  name: string;
+  categoryId: string | null;
+  unitPriceNpr: number;
+  estimatedUnitCostNpr: number | null;
+  quantity: number;
+  lineSubtotalNpr: number;
+  lineTotalNpr: number;
+}
+
+export interface StockDeduction {
+  inventoryItemId: string;
+  quantityMilli: number;
+}
+
+interface SaleFields {
+  id: string;
+  cafeId: string;
+  branchId: string;
+  cafeName: string;
+  branchName: string;
+  customerId: string | null;
+  customerName: string | null;
+  staffProfileId: string | null;
+  staffName: string;
+  orderNumber: string;
+  orderType: OrderType;
+  items: OrderItemSnapshot[];
+  itemQuantity: number;
+  subtotalNpr: number;
+  discountNpr: number;
+  totalNpr: number;
+  createdAt: FirestoreDate;
+}
+
+export interface Order extends SaleFields {
+  createdByUserId: string;
+  billId?: string | null;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod | null;
+  discountType: DiscountType | null;
+  discountValue: number | null;
+  notes: string | null;
+  stockDeductions?: StockDeduction[];
+  confirmedAt: FirestoreDate;
+  completedAt: FirestoreDate;
+  cancelledAt: FirestoreDate;
+  updatedAt: FirestoreDate;
+}
+
+export interface Bill extends SaleFields {
+  orderId: string;
+  billNumber: string;
+  paymentMethod: PaymentMethod;
+  paymentStatus: "paid";
+  issuedByUserId: string;
+  issuedAt: FirestoreDate;
+}
+
+export interface CartEntry {
+  menuItemId: string;
+  quantity: number;
+  unitPriceNpr: number;
+}
+
+export interface CheckoutInput {
+  cafeId: string;
+  branchId: string;
+  checkoutId: string;
+  items: CartEntry[];
+  customerId: string | null;
+  orderType: OrderType;
+  discount: SaleDiscount | null;
+  paymentMethod: PaymentMethod;
+  notes: string | null;
+}
+
+export interface CheckoutResult {
+  orderId: string;
+  billId: string;
+  billNumber: string;
+  totalNpr: number;
+}

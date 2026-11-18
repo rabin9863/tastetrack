@@ -58,12 +58,28 @@ const cafeOperationsItems: NavigationItem[] = [
   { title: "Menu", href: "/menu", icon: Coffee, permission: "menu:view" },
   { title: "Inventory", href: "/inventory", icon: Package, permission: "inventory:view" },
   { title: "Expenses", href: "/expenses", icon: WalletCards, permission: "expenses:view" },
+];
+
+const cafeManagementItems: NavigationItem[] = [
   { title: "Staff", href: "/staff", icon: ClipboardList, permission: "staff:manage" },
   { title: "Branches", href: "/branches", icon: Building2, permission: "branches:manage" },
   { title: "Data Import", href: "/data-import", icon: FileInput, permission: "imports:manage" },
   { title: "Reports", href: "/reports", icon: FileBarChart, permission: "reports:view" },
+];
+
+const cafeAccountItems: NavigationItem[] = [
   { title: "Subscription", href: "/subscription", icon: CreditCard, permission: "subscription:view" },
   { title: "Cafe Settings", href: "/settings", icon: Settings, permission: "cafe:settings" },
+];
+
+const cafeWorkspaceSections: NavigationSection[] = [
+  { title: "Cafe Operations", items: cafeOperationsItems },
+  { title: "Management", items: cafeManagementItems },
+  { title: "Analytics", items: [
+    { title: "Overview", href: "/dashboard", icon: Home, permission: "dashboard:view" },
+    ...cafeAnalyticsItems,
+  ] },
+  { title: "Account", items: cafeAccountItems },
 ];
 
 export const navigationByRole: Record<UserRole, NavigationSection[]> = {
@@ -81,45 +97,11 @@ export const navigationByRole: Record<UserRole, NavigationSection[]> = {
       ],
     },
   ],
-  cafe_owner: [
-    {
-      title: "Workspace",
-      items: [{ title: "Overview", href: "/dashboard", icon: Home, permission: "dashboard:view" }],
-    },
-    {
-      title: "Analytics",
-      items: cafeAnalyticsItems,
-    },
-    {
-      title: "Operations",
-      items: cafeOperationsItems,
-    },
-  ],
-  cafe_admin: [
-    {
-      title: "Workspace",
-      items: [{ title: "Overview", href: "/dashboard", icon: Home, permission: "dashboard:view" }],
-    },
-    {
-      title: "Analytics",
-      items: cafeAnalyticsItems.filter((item) => item.href !== "/analytics/profit"),
-    },
-    {
-      title: "Operations",
-      items: cafeOperationsItems.filter((item) => item.href !== "/subscription"),
-    },
-  ],
+  cafe_owner: cafeWorkspaceSections,
+  cafe_admin: cafeWorkspaceSections,
   cafe_staff: [
-    {
-      title: "Front of House",
-      items: [
-        { title: "POS", href: "/pos", icon: CreditCard, permission: "pos:use" },
-        { title: "Orders", href: "/orders", icon: ShoppingBag, permission: "orders:view" },
-        { title: "Bills", href: "/bills", icon: ReceiptText, permission: "bills:view" },
-        { title: "Customers", href: "/customers", icon: Users, permission: "customers:view" },
-        { title: "Menu", href: "/menu", icon: Coffee, permission: "menu:view" },
-      ],
-    },
+    { title: "Operations", items: cafeOperationsItems },
+    { title: "Account", items: [{ title: "Profile", href: "/profile", icon: Users, permission: "staff:profile:view" }] },
   ],
   customer: [
     {

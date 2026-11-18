@@ -235,6 +235,37 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/branches/$(branchId)).data.status == "active";
     }
 
+<<<<<<< Updated upstream
+=======
+    // All sales mutations are performed by the authenticated Node.js sales service.
+    function salesSubscription(cafeId) {
+      let sub = get(/databases/$(database)/documents/subscriptions/$(cafeId)).data;
+      let explicitEnd = sub.get("trialEndsAt", null);
+      return sub.cafeId == cafeId && sub.planId in ["starter", "growth", "pro", "enterprise"]
+        && (sub.status == "active" || (sub.status == "trial"
+          && (explicitEnd is timestamp ? request.time < explicitEnd
+            : (sub.startDate is timestamp && request.time < sub.startDate + duration.value(14, "d")))));
+    }
+    function salesReader(data) {
+      return coreReader(data.cafeId) && salesSubscription(data.cafeId)
+        && (member(data.cafeId).role != "cafe_staff" || data.branchId in member(data.cafeId).branchIds);
+    }
+    match /orders/{id} {
+      allow get: if salesReader(resource.data);
+      allow list: if boundedCoreList() && salesReader(resource.data);
+    }
+    match /bills/{id} {
+      allow get: if salesReader(resource.data);
+      allow list: if boundedCoreList() && salesReader(resource.data);
+    }
+    match /salesCounters/{path=**} {
+      allow read, write: if false;
+    }
+    match /menuItemIngredients/{id} {
+      allow read, write: if false;
+    }
+
+>>>>>>> Stashed changes
     function validCategory(data) {
       return data.keys().hasOnly(["cafeId", "name", "description", "sortOrder", "status", "createdAt", "updatedAt"])
         && nonEmpty(data.name, 100) && optionalText(data, "description", 500)

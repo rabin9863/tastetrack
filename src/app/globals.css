@@ -60,3 +60,38 @@ body {
   background: var(--primary-soft);
   color: var(--foreground);
 }
+
+@media print {
+  body:has(.sales-receipt), html:has(.sales-receipt) {
+    min-height: 0;
+    background: white;
+    color: black;
+  }
+
+  .workspace-dashboard:has(.sales-receipt) {
+    display: block;
+    min-height: 0;
+    background: white;
+  }
+
+  .workspace-dashboard:has(.sales-receipt) > :not(:has(.workspace-main)),
+  .workspace-dashboard:has(.sales-receipt) header:not(.sales-receipt header),
+  .workspace-content:has(.sales-receipt) > :not(.sales-receipt) {
+    display: none;
+  }
+
+  .workspace-main:has(.sales-receipt) {
+    padding: 0;
+  }
+
+  .sales-receipt {
+    max-width: 28rem;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .sales-receipt tr, .sales-receipt dl {
+    break-inside: avoid;
+  }
+}

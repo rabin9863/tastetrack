@@ -16,6 +16,7 @@ export type Permission =
   | "pos:use"
   | "orders:view"
   | "orders:create"
+  | "orders:cancel"
   | "bills:view"
   | "customers:view"
   | "customers:create"
@@ -36,6 +37,7 @@ export type Permission =
   | "customer:bills:view"
   | "customer:spending:view"
   | "customer:rewards:view"
+  | "staff:profile:view"
   | "customer:profile:view"
   | "platform:dashboard:view"
   | "platform:cafes:manage"
@@ -92,6 +94,7 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "pos:use",
       "orders:view",
       "orders:create",
+      "orders:cancel",
       "bills:view",
       "customers:view",
       "customers:create",
@@ -129,6 +132,7 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "pos:use",
       "orders:view",
       "orders:create",
+      "orders:cancel",
       "bills:view",
       "customers:view",
       "customers:create",
@@ -141,6 +145,7 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "branches:manage",
       "imports:manage",
       "reports:view",
+      "subscription:view",
       "cafe:settings",
     ],
   },
@@ -158,6 +163,7 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "customers:view",
       "customers:create",
       "menu:view",
+      "staff:profile:view",
     ],
   },
   customer: {
