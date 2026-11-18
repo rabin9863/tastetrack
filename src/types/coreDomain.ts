@@ -71,6 +71,10 @@ export const expenseCategories = {
 } as const;
 export type ExpenseCategory = keyof typeof expenseCategories;
 
+export type ExpenseInput = Pick<Expense,
+  "branchId" | "category" | "description" | "amountNpr" | "paymentMethod" | "notes"
+> & { date: string };
+
 export interface Expense extends CafeRecord {
   branchId?: string | null;
   category: ExpenseCategory;
@@ -114,6 +118,8 @@ export interface InventoryTransaction {
   inventoryItemId: string;
   type: MovementType;
   quantityMilli: number;
+  quantityDeltaMilli?: number;
+  movementOrigin?: "checkout" | "cancellation";
   unitCostNpr?: number | null;
   reason?: string | null;
   createdByUserId: string;

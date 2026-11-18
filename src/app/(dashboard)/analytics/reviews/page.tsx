@@ -5,7 +5,7 @@ export default function WorkspacePage() {
   return (
     <>
       <PageHeader title="Reviews analytics" />
-      <EmptyState title="No reviews yet" description="Review analytics will appear after customer feedback is recorded." />
+      <EmptyState title="Review analytics is planned" description="Review reporting requires a connected customer-feedback source." />
     </>
   );
 }

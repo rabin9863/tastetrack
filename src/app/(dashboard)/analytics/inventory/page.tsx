@@ -1,11 +1,3 @@
-import { EmptyState } from "@/components/ui/EmptyState";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { InventoryAnalyticsPage } from "@/components/analytics/EntityReports";
 
-export default function WorkspacePage() {
-  return (
-    <>
-      <PageHeader title="Inventory analytics" />
-      <EmptyState title="No inventory analytics" description="Inventory insights will appear after inventory activity is recorded." />
-    </>
-  );
-}
+export default InventoryAnalyticsPage;

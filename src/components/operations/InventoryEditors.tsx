@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { useCorePage } from "@/hooks/useCorePage";
 import { formatDate } from "@/services/cafeService";
@@ -25,6 +25,7 @@ export function InventoryItemEditor({ cafeId, branch, item, uid, onClose, onSucc
   cafeId: string; branch?: { id: string; name: string }; item?: InventoryItem; uid: string;
   onClose: () => void; onSuccess: () => void;
 }) {
+  const mutationId = useRef<string | null>(null);
   return <OperationEditor title={item ? "Edit inventory item" : "Add inventory item"}
     submitLabel={item ? "Save changes" : "Create inventory item"} onClose={onClose} onSuccess={onSuccess}
     onSave={async (form) => {
@@ -34,7 +35,8 @@ export function InventoryItemEditor({ cafeId, branch, item, uid, onClose, onSucc
       };
       return item ? updateInventoryItem(cafeId, item.id, input)
         : createInventoryItem(cafeId, { ...input, unit: fieldText(form, "unit") as InventoryUnit },
-          branch ? { branchId: branch.id, quantity: fieldNumber(form, "opening") ?? 0, uid } : undefined);
+          branch ? { branchId: branch.id, quantity: fieldNumber(form, "opening") ?? 0, uid,
+            mutationId: mutationId.current ??= crypto.randomUUID() } : undefined);
     }}>
     <TextField label="Item name" name="name" required maxLength={100} defaultValue={item?.name} />
     <TextField label="SKU" name="sku" maxLength={60} defaultValue={item?.sku ?? ""} />
@@ -53,13 +55,14 @@ export function StockMovementEditor({ cafeId, branch, item, uid, type, current, 
   onClose: () => void; onSuccess: () => void;
 }) {
   const adjustment = type === "adjustment";
+  const mutationId = useRef<string | null>(null);
   return <OperationEditor title={movementLabels[type]}
     description={`${item.name} · ${branch.name} · Current stock ${formatStock(current)} ${item.unit}`}
     submitLabel="Save movement" onClose={onClose} onSuccess={onSuccess}
     onSave={async (form) => recordInventoryTransaction({ cafeId, branchId: branch.id, inventoryItemId: item.id }, uid, {
       type, quantity: fieldNumber(form, "quantity") ?? Number.NaN,
       unitCostNpr: fieldNumber(form, "cost"), reason: fieldText(form, "reason"),
-    })}>
+    }, mutationId.current ??= crypto.randomUUID())}>
     <TextField label={adjustment ? `Counted balance (${item.unit})` : `Quantity (${item.unit})`}
       type="number" name="quantity" min={adjustment ? "0" : "0.001"} step="0.001" required />
     <TextField label="Unit cost (NPR)" name="cost" type="number" min="0" step="0.01" />

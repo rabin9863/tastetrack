@@ -18,11 +18,13 @@ TasteTrack is a Nepal-focused cafe business intelligence platform. The App Route
 - Branch-scoped table management and floor, open dine-in and takeaway orders, and save-now/pay-later operations. Checkout releases the table and applies stock and customer updates atomically.
 - Branch-filtered order and bill history, immutable sale snapshots, receipt printing, and cancellation of eligible unpaid orders. Daily cafe operations appear above management and analytics in workspace navigation.
 
-See the [core domain model](CORE_DOMAIN_MODEL.md), [table operations](TABLE_OPERATIONS.md), [POS architecture](POS_ARCHITECTURE.md), [Order architecture](ORDER_ARCHITECTURE.md), [Billing architecture](BILLING_ARCHITECTURE.md), [operational queries](FIRESTORE_ARCHITECTURE.md), and [role permissions](ROLE_PERMISSIONS.md).
+- Server-side analytics aggregation for paid sales, expenses, and inventory movements. Live Overview, Sales, Customer, Product, Profit, Inventory, Staff, and Business Insights views consume scoped aggregates.
+
+See the [analytics architecture](ANALYTICS_ARCHITECTURE.md), [core domain model](CORE_DOMAIN_MODEL.md), [table operations](TABLE_OPERATIONS.md), [POS architecture](POS_ARCHITECTURE.md), [Order architecture](ORDER_ARCHITECTURE.md), [Billing architecture](BILLING_ARCHITECTURE.md), [operational queries](FIRESTORE_ARCHITECTURE.md), and [role permissions](ROLE_PERMISSIONS.md).
 
 ## Later milestones
 
-Online payment gateways, recurring billing, refunds, tax authority integration, cafe-facing recipe management, customer ordering, QR ordering, kitchen displays, delivery, Nepal SMS/OTP, Cloudinary uploads, import pipelines, analytics aggregation, ML, NLP, forecasting, and durable usage tracking remain planned.
+Online payment gateways, recurring billing, refunds, tax authority integration, cafe-facing recipe management, customer ordering, QR ordering, kitchen displays, delivery, Nepal SMS/OTP, Cloudinary uploads, import pipelines, advanced analytics, ML, NLP, forecasting, and durable usage tracking remain planned.
 
 ## Non-functional requirements
 

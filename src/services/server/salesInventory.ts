@@ -1,8 +1,9 @@
-import { FieldValue, type Firestore, type Transaction } from "firebase-admin/firestore";
+import { FieldValue, type Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
 import {
   BRANCH_INVENTORY_COLLECTION, BRANCH_STOCK_COLLECTION, CAFES_COLLECTION, INVENTORY_ITEMS_COLLECTION,
   INVENTORY_TRANSACTIONS_COLLECTION, MENU_ITEM_INGREDIENTS_COLLECTION,
 } from "@/constants/firestore";
+import { applyInventoryAnalytics } from "@/services/server/analytics/movements";
 import type { BranchInventory, InventoryItem, MenuItem, MenuItemIngredient } from "@/types/coreDomain";
 import type { Order, StockDeduction } from "@/types/sales";
 import { quantityInThousandths } from "@/utils/coreValidation";
@@ -109,17 +110,23 @@ export async function prepareStockRestorations(transaction: Transaction, db: Fir
 
 export function commitStockChanges(
   transaction: Transaction, db: Firestore, scope: SaleScope, changes: Awaited<ReturnType<typeof prepareStockChanges>>,
-  sale: { orderId: string; orderNumber: string; uid: string; type: "usage" | "purchase" },
+  sale: { orderId: string; orderNumber: string; uid: string; type: "usage" | "purchase"; occurredAt?: Timestamp },
 ) {
   const timestamp = FieldValue.serverTimestamp();
   for (const { inventoryItemId, quantityMilli, current, unitCostNpr } of changes) {
     const attributes = { cafeId: scope.cafeId, branchId: scope.branchId, inventoryItemId };
     const movement = db.collection(INVENTORY_TRANSACTIONS_COLLECTION).doc();
-    transaction.create(movement, {
+    const recorded = {
       ...attributes, orderId: sale.orderId, type: sale.type, quantityMilli, unitCostNpr,
+      quantityDeltaMilli: sale.type === "usage" ? -quantityMilli : quantityMilli,
+      movementOrigin: sale.type === "usage" ? "checkout" as const : "cancellation" as const,
+    };
+    transaction.create(movement, {
+      ...recorded,
       reason: sale.type === "usage" ? `Sale ${sale.orderNumber}` : `Stock restored for cancelled order ${sale.orderNumber}`,
-      createdByUserId: sale.uid, occurredAt: timestamp, createdAt: timestamp,
+      createdByUserId: sale.uid, occurredAt: sale.occurredAt ?? timestamp, createdAt: timestamp,
     });
+    applyInventoryAnalytics(transaction, db, recorded);
     transaction.set(stockDocument(db, scope, inventoryItemId), {
       ...attributes, currentQuantityMilli: current, lastTransactionId: movement.id, updatedAt: timestamp,
     });

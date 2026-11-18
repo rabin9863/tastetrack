@@ -16,14 +16,15 @@ export function coreRecord<T extends { id: string }>(snapshot: CoreCursor) {
 }
 
 export async function listCoreRecords<T extends { id: string }>(
-  name: string, cafeId: string, cursor: CoreCursor | null, constraints: readonly QueryConstraint[],
+  name: string, cafeId: string, cursor: CoreCursor | null, constraints: readonly QueryConstraint[], pageSize = CORE_PAGE_SIZE,
 ): Promise<CorePage<T>> {
+  const size = Math.max(1, Math.min(CORE_PAGE_SIZE, pageSize));
   const snapshot = await getDocsFromServer(query(
     collection(db, name), where("cafeId", "==", cafeId), ...constraints,
-    ...(cursor ? [startAfter(cursor)] : []), limit(CORE_PAGE_SIZE + 1),
+    ...(cursor ? [startAfter(cursor)] : []), limit(size + 1),
   ));
-  const page = snapshot.docs.slice(0, CORE_PAGE_SIZE);
-  return { rows: page.map(coreRecord<T>), next: snapshot.size > CORE_PAGE_SIZE ? page[CORE_PAGE_SIZE - 1] : null };
+  const page = snapshot.docs.slice(0, size);
+  return { rows: page.map(coreRecord<T>), next: snapshot.size > size ? page[size - 1] : null };
 }
 
 export async function getCoreRecord<T extends { id: string }>(name: string, cafeId: string, id: string) {
@@ -43,4 +44,9 @@ export function updateCoreRecord(name: string, cafeId: string, id: string, field
 
 export function coreTimestamps() {
   return { createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
+}
+
+export function readCoreRecordsById<T extends { id: string }>(name: string, cafeId: string, ids: readonly string[]) {
+  const unique = [...new Set(ids)];
+  return unique.length ? listCoreRecords<T>(name, cafeId, null, [where(documentId(), "in", unique)]) : Promise.resolve({ rows: [], next: null });
 }

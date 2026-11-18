@@ -1,11 +1,3 @@
-import { EmptyState } from "@/components/ui/EmptyState";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { CustomerAnalyticsPage } from "@/components/analytics/EntityReports";
 
-export default function WorkspacePage() {
-  return (
-    <>
-      <PageHeader title="Customers analytics" />
-      <EmptyState title="No customer analytics" description="Customer insights will appear after customer activity is recorded." />
-    </>
-  );
-}
+export default CustomerAnalyticsPage;

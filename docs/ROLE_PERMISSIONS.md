@@ -15,3 +15,5 @@ An employment record can link to a pre-existing membership. Creating, deactivati
 The server checks POS, orders, and billing entitlements and an active plan or trial before checkout. Staff checkout can consume recipe stock in their assigned active branch through the same transaction. Manual inventory remains a manager permission. The authenticated creator is always recorded and a linked active staff profile supplies attribution when one exists.
 
 Table creation, editing, availability changes, and unpaid cancellation require owner or admin permissions. Staff can add or remove items and change customer or notes while the assigned-branch order is open. Paid orders use the existing billing restrictions.
+
+Analytics reads require an active subscription or trial and the role and feature permissions for each aggregate. Owners and admins can read eligible aggregates for their cafe. Profit and expense rollups follow the owner-only profit permission. Staff, customers, and platform admins cannot read tenant rollups. The authenticated server performs all aggregate writes. [Analytics architecture](ANALYTICS_ARCHITECTURE.md)

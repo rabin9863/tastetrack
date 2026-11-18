@@ -375,26 +375,10 @@ service cloud.firestore {
         );
     }
 
-    function validExpense(data) {
-      let branch = data.get("branchId", null);
-      return data.keys().hasOnly([
-          "cafeId", "branchId", "category", "description", "amountNpr", "expenseDate",
-          "paymentMethod", "notes", "createdByUserId", "updatedByUserId", "createdAt", "updatedAt"
-        ])
-        && (branch == null || branchBelongs(data.cafeId, branch))
-        && data.category in ["ingredients", "salary", "rent", "utilities", "marketing", "packaging", "transport", "maintenance", "other"]
-        && nonEmpty(data.description, 250) && boundedNumber(data.amountNpr, 1000000000) && data.amountNpr > 0
-        && data.expenseDate is timestamp && optionalText(data, "paymentMethod", 60)
-        && optionalText(data, "notes", 1000) && data.updatedByUserId == request.auth.uid;
-    }
+    // Expenses and inventory movements are written with their rollups by the server.
     match /expenses/{id} {
       allow get: if coreManager(resource.data.cafeId);
       allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
-      allow create: if coreManager(request.resource.data.cafeId) && coreCreate(request.resource.data)
-        && validExpense(request.resource.data) && request.resource.data.createdByUserId == request.auth.uid;
-      allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
-          "branchId", "category", "description", "amountNpr", "expenseDate", "paymentMethod", "notes", "updatedByUserId"
-        ]) && validExpense(request.resource.data);
     }
 
     function validInventoryItem(data) {
@@ -416,58 +400,33 @@ service cloud.firestore {
         ]) && validInventoryItem(request.resource.data);
     }
 
-    function movementPath(id) {
-      return /databases/$(database)/documents/inventoryTransactions/$(id);
-    }
-    function stockPath(cafeId, branchId, itemId) {
-      return /databases/$(database)/documents/cafes/$(cafeId)/branchInventory/$(branchId)/items/$(itemId);
-    }
-    function movementBalance(movement, previous) {
-      return movement.type == "adjustment" ? movement.quantityMilli
-        : movement.type == "purchase" ? previous + movement.quantityMilli
-        : previous - movement.quantityMilli;
-    }
-    function validStockWrite(cafeId, branchId, itemId) {
-      let data = request.resource.data;
-      let path = movementPath(data.lastTransactionId);
-      let movement = getAfter(path).data;
-      let previous = resource == null ? 0 : resource.data.currentQuantityMilli;
-      return data.keys().hasOnly(["cafeId", "branchId", "inventoryItemId", "currentQuantityMilli", "lastTransactionId", "updatedAt"])
-        && data.cafeId == cafeId && data.branchId == branchId && data.inventoryItemId == itemId
-        && validId(data.lastTransactionId) && data.updatedAt == request.time
-        && data.currentQuantityMilli is int && boundedNumber(data.currentQuantityMilli, 1000000000)
-        && !exists(path) && movement.createdAt == request.time
-        && movement.cafeId == cafeId && movement.branchId == branchId && movement.inventoryItemId == itemId
-        && data.currentQuantityMilli == movementBalance(movement, previous);
-    }
     match /cafes/{cafeId}/branchInventory/{branchId}/items/{itemId} {
       allow get: if coreManager(cafeId) && branchBelongs(cafeId, branchId);
       allow list: if boundedCoreList() && coreManager(cafeId) && branchBelongs(cafeId, branchId);
-      allow create, update: if coreManager(cafeId) && validStockWrite(cafeId, branchId, itemId);
     }
 
-    function validMovement(id, data) {
-      let stock = getAfter(stockPath(data.cafeId, data.branchId, data.inventoryItemId)).data;
-      let itemId = data.inventoryItemId;
-      let item = getAfter(/databases/$(database)/documents/inventoryItems/$(itemId)).data;
-      return data.keys().hasOnly([
-          "cafeId", "branchId", "inventoryItemId", "type", "quantityMilli", "unitCostNpr",
-          "reason", "createdByUserId", "occurredAt", "createdAt"
-        ])
-        && validId(itemId) && activeBranch(data.cafeId, data.branchId)
-        && item.cafeId == data.cafeId && item.status == "active"
-        && data.type in ["purchase", "usage", "waste", "adjustment"]
-        && data.quantityMilli is int && boundedNumber(data.quantityMilli, 1000000000)
-        && (data.type == "adjustment" ? nonEmpty(data.reason, 500)
-          : (data.quantityMilli > 0 && optionalText(data, "reason", 500)))
-        && optionalNumber(data, "unitCostNpr", 1000000000)
-        && data.createdByUserId == request.auth.uid && data.occurredAt == request.time && data.createdAt == request.time
-        && stock.lastTransactionId == id && stock.updatedAt == request.time;
-    }
     match /inventoryTransactions/{id} {
       allow get: if coreManager(resource.data.cafeId);
       allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
-      allow create: if coreManager(request.resource.data.cafeId) && validMovement(id, request.resource.data);
+    }
+
+    // Mirror the feature map in src/config/analytics.ts and preserve owner-only profit access.
+    function analyticsReader(cafeId, advanced, ownerOnly) {
+      return coreManager(cafeId) && salesSubscription(cafeId)
+        && (!advanced || get(/databases/$(database)/documents/subscriptions/$(cafeId)).data.planId
+          in ["growth", "pro", "enterprise"])
+        && (!ownerOnly || member(cafeId).role == "cafe_owner");
+    }
+
+    match /{analyticsCollection}/{id} {
+      allow get: if analyticsCollection in ["analyticsDaily", "analyticsMonthly", "analyticsHourly", "analyticsProducts",
+          "analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"]
+        && analyticsReader(resource.data.cafeId, analyticsCollection in
+          ["analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"], analyticsCollection == "analyticsProfit");
+      allow list: if boundedCoreList() && analyticsCollection in ["analyticsDaily", "analyticsMonthly", "analyticsHourly", "analyticsProducts",
+          "analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"]
+        && analyticsReader(resource.data.cafeId, analyticsCollection in
+          ["analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"], analyticsCollection == "analyticsProfit");
     }
   }
 }

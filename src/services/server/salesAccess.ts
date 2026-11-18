@@ -1,4 +1,5 @@
-import { Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
+import { Timestamp, type DocumentSnapshot, type Firestore, type Transaction } from "firebase-admin/firestore";
+import { analyticsFeatures, analyticsPermissions, type AnalyticsKind } from "@/config/analytics";
 import { getPlan, hasPlanFeature, trialDays } from "@/config/plans";
 import { hasPermission, isCafeRole, type Permission } from "@/config/roles";
 import {
@@ -25,35 +26,82 @@ function millis(value: unknown) {
   return typeof value === "string" ? Date.parse(value) : NaN;
 }
 
-export async function authorizeSale(
-  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string,
-  permission: Permission, now: Date,
-) {
-  const [user, platform, membership, cafe, branch, subscription] = (await transaction.getAll(
+function cafeAccessRefs(db: Firestore, uid: string, cafeId: string) {
+  return [
     db.collection(USERS_COLLECTION).doc(uid),
     db.collection(PLATFORM_USERS_COLLECTION).doc(uid),
     db.collection(CAFE_MEMBERSHIPS_COLLECTION).doc(membershipId(cafeId, uid)),
     db.collection(CAFES_COLLECTION).doc(cafeId),
-    db.collection(BRANCHES_COLLECTION).doc(branchId),
-    db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
-  )).map((record) => record.data());
+  ];
+}
+
+function requireCafeAccess(records: DocumentSnapshot[], uid: string, cafeId: string, permission: Permission) {
+  const [user, platform, membership, cafe] = records.map((record) => record.data());
   const role = membership?.role;
   const belongs = membership?.status === "active" && membership.userId === uid && membership.cafeId === cafeId;
   const cafeOpen = cafe?.status === "active" || (cafe?.status === "pending" && cafe.ownerUserId === uid);
-  const branchOpen = branch?.cafeId === cafeId && (permission === "orders:cancel" || branch.status === "active");
-  const trialEnds = millis(subscription?.trialEndsAt);
-  const trialExpiry = Number.isFinite(trialEnds) ? trialEnds : millis(subscription?.startDate) + trialDays * 86_400_000;
-  const subscribed = subscription?.cafeId === cafeId && (subscription.status === "active"
-    || (subscription.status === "trial" && trialExpiry > now.getTime()));
-  const plan = getPlan(subscription?.planId);
   if (user?.status !== "active" || (platform?.role === "super_admin" && platform.status === "active")
-    || !belongs || !isCafeRole(role) || !hasPermission(role, permission) || !cafeOpen || !branchOpen
-    || (role === "cafe_staff" && !membership.branchIds?.includes(branchId))) {
+    || !belongs || !isCafeRole(role) || !hasPermission(role, permission) || !cafeOpen) {
     throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
   }
-  if (!subscribed || !hasPlanFeature(plan, "orders") || (permission !== "orders:cancel"
+  return { role, branchIds: membership.branchIds as string[] | undefined,
+    cafeName: cafe.name as string, userName: user.displayName as string };
+}
+
+export async function authorizeCoreMutation(
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, permission: "expenses:view" | "inventory:view",
+) {
+  requireCafeAccess(await transaction.getAll(...cafeAccessRefs(db, uid, cafeId)), uid, cafeId, permission);
+}
+
+export async function requireCoreBranch(transaction: Transaction, db: Firestore, cafeId: string, branchId: string, active = false) {
+  const branch = (await transaction.get(db.collection(BRANCHES_COLLECTION).doc(branchId))).data();
+  if (branch?.cafeId !== cafeId || (active && branch.status !== "active")) {
+    throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
+  }
+}
+
+function activeSubscription(subscription: DocumentSnapshot, cafeId: string, now: Date) {
+  const data = subscription.data();
+  const trialEnds = millis(data?.trialEndsAt);
+  const trialExpiry = Number.isFinite(trialEnds) ? trialEnds : millis(data?.startDate) + trialDays * 86_400_000;
+  const active = data?.cafeId === cafeId && (data.status === "active" || (data.status === "trial" && trialExpiry > now.getTime()));
+  return active ? getPlan(data?.planId) : null;
+}
+
+export async function authorizeAnalyticsRead(
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string, kind: AnalyticsKind,
+) {
+  const records = await transaction.getAll(
+    ...cafeAccessRefs(db, uid, cafeId), db.collection(BRANCHES_COLLECTION).doc(branchId),
+    db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+  );
+  requireCafeAccess(records.slice(0, 4), uid, cafeId, analyticsPermissions[kind]);
+  const plan = activeSubscription(records[5], cafeId, new Date());
+  if (records[4].get("cafeId") !== cafeId || !hasPlanFeature(plan, analyticsFeatures[kind])) {
+    throw new SalesRequestError("Analytics are unavailable for this branch or subscription.", 403);
+  }
+}
+
+export async function authorizeSale(
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string,
+  permission: Permission, now: Date,
+) {
+  const records = await transaction.getAll(
+    ...cafeAccessRefs(db, uid, cafeId),
+    db.collection(BRANCHES_COLLECTION).doc(branchId),
+    db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+  );
+  const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, permission);
+  const branch = records[4].data();
+  if (branch?.cafeId !== cafeId || (permission !== "orders:cancel" && branch.status !== "active")
+    || (actor.role === "cafe_staff" && !actor.branchIds?.includes(branchId))) {
+    throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
+  }
+  const plan = activeSubscription(records[5], cafeId, now);
+  if (!hasPlanFeature(plan, "orders") || (permission !== "orders:cancel"
     && (!hasPlanFeature(plan, "pos") || !hasPlanFeature(plan, "billing")))) {
     throw new SalesRequestError("An active POS, orders, and billing subscription is required.", 403);
   }
-  return { cafeName: cafe.name as string, branchName: branch.name as string, userName: user.displayName as string };
+  return { cafeName: actor.cafeName, branchName: branch.name as string, userName: actor.userName };
 }

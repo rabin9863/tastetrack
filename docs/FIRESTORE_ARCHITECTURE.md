@@ -40,3 +40,9 @@ Checkout updates customer summaries and branch stock after a validated payment r
 Table reads use cafe and branch filters with the standard cursor limit. The floor reads the active order summary directly from each occupied table. Opening a table reads its linked order by ID. The takeaway queue queries open orders by cafe, branch, and type. The floor and the typed open queue each add one composite index.
 
 Sales and table writes use the existing Node.js Admin SDK identity. Browser rules grant scoped table and sales reads. The service checks role, active branch, subscription, and order revision before mutation. All occupancy writes are paired with the corresponding open-order change in one transaction. Deploy the updated rules and indexes together. See [Table operations](TABLE_OPERATIONS.md).
+
+## Analytics collections and write paths
+
+Paid checkout writes branch daily, monthly, hourly, and applicable entity aggregates in its existing transaction. Expense and manual inventory mutations now pass through authenticated Next.js routes so their source records and aggregates commit together. These routes preserve the existing operational role checks. The rules continue to allow scoped reads and reserve these writes for the server.
+
+The analytics indexes all start with cafe and branch. Daily, monthly, and hourly sort by their period keys. Products sort by units sold, customers by spend, staff by order count, and inventory by latest movement. Profit includes period type before the period key. See [Analytics architecture](ANALYTICS_ARCHITECTURE.md).

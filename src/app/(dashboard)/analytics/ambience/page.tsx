@@ -5,7 +5,7 @@ export default function WorkspacePage() {
   return (
     <>
       <PageHeader title="Ambience analytics" />
-      <EmptyState title="No ambience analytics" description="Ambience insights will appear after feedback is recorded." />
+      <EmptyState title="Ambience analytics is planned" description="Ambience reporting requires recorded venue feedback." />
     </>
   );
 }

@@ -17,7 +17,10 @@ export function useWorkspaceRead<T>(read: () => Promise<T>) {
     void Promise.resolve().then(read).then((data) => {
       if (current) setResult({ read, attempt, state: { status: "ready", data } });
     }).catch((error: unknown) => {
-      if (process.env.NODE_ENV === "development") console.warn("TasteTrack workspace read", error);
+      if (process.env.NODE_ENV === "development") {
+        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+        console.warn("TasteTrack workspace read failed", typeof code === "string" ? code : "unknown");
+      }
       if (current) setResult({ read, attempt, state: { status: "error", data: null, error } });
     });
     return () => { current = false; };

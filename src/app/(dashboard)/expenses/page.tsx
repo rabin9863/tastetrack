@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { BranchField, fieldNumber, fieldText, SelectField, TextAreaField, TextField } from "@/components/operations/Fields";
 import { OperationEditor } from "@/components/operations/OperationEditor";
@@ -12,13 +12,13 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { formatDate, toDate } from "@/services/cafeService";
 import type { CoreCursor } from "@/services/coreFirestore";
-import { createExpense, listExpenses, updateExpense, type ExpenseFilters } from "@/services/expenseService";
+import { createExpense, deleteExpense, listExpenses, updateExpense, type ExpenseFilters } from "@/services/expenseService";
 import { expenseCategories, type Expense, type ExpenseCategory } from "@/types/coreDomain";
 import { coreErrorMessage, CoreValidationError } from "@/utils/coreValidation";
 import { nepalDateInput, nepalStartOfDay } from "@/utils/nepalDate";
 
 const categoryOptions = Object.entries(expenseCategories).map(([value, label]) => ({ value, label }));
-type Editor = { action: "create" } | { action: "edit"; expense: Expense };
+type Editor = { action: "create" } | { action: "edit" | "delete"; expense: Expense };
 
 export default function ExpensesPage() {
   const workspace = useCafeWorkspace();
@@ -32,10 +32,15 @@ export default function ExpensesPage() {
   const [notice, setNotice] = useState("");
   const read = useCallback((cursor: CoreCursor | null) => listExpenses(cafeId, filters, cursor), [cafeId, filters]);
   const list = useCorePage(JSON.stringify([cafeId, filters]), read);
-  const expense = editor?.action === "edit" ? editor.expense : undefined;
+  const mutationId = useRef<string | null>(null);
+  function openEditor(next: Editor) {
+    mutationId.current = null;
+    setEditor(next);
+  }
+  const expense = editor && "expense" in editor ? editor.expense : undefined;
   const date = toDate(expense?.expenseDate);
   const filtered = Boolean(filters.branchId || filters.category || filters.from || filters.through);
-  const createButton = <Button onClick={() => setEditor({ action: "create" })}><Plus className="size-4" /> Add expense</Button>;
+  const createButton = <Button onClick={() => openEditor({ action: "create" })}><Plus className="size-4" /> Add expense</Button>;
 
   return (
     <>
@@ -77,9 +82,16 @@ export default function ExpensesPage() {
           { label: "Amount", cell: (row) => <span className="font-semibold tabular-nums">{formatNpr(row.amountNpr)}</span> },
           { label: "Payment method", cell: (row) => row.paymentMethod || "—" },
           { label: "Created by", cell: (row) => row.createdByUserId === user?.uid ? "You" : <span title={row.createdByUserId} className="inline-block max-w-24 truncate align-middle">{row.createdByUserId}</span> },
-          { label: "Actions", cell: (row) => <Button size="sm" variant="ghost" onClick={() => setEditor({ action: "edit", expense: row })}>Edit</Button> },
+          { label: "Actions", cell: (row) => <div className="flex gap-1">
+            <Button size="sm" variant="ghost" onClick={() => openEditor({ action: "edit", expense: row })}>Edit</Button>
+            <Button size="sm" variant="ghost" className="text-red-700" onClick={() => openEditor({ action: "delete", expense: row })}>Delete</Button>
+          </div> },
         ]} />
-      {user && editor && <OperationEditor title={expense ? "Edit expense" : "Add expense"} submitLabel={expense ? "Save changes" : "Record expense"}
+      {user && editor?.action === "delete" && <OperationEditor title="Delete expense" submitLabel="Delete expense"
+        description={`Remove “${editor.expense.description}” from the expense ledger and its analytics totals?`}
+        onClose={() => setEditor(null)} onSuccess={() => { setNotice("Expense deleted."); list.refresh(true); }}
+        onSave={() => deleteExpense(cafeId, editor.expense.id, user.uid, mutationId.current ??= crypto.randomUUID())} />}
+      {user && editor && editor.action !== "delete" && <OperationEditor title={expense ? "Edit expense" : "Add expense"} submitLabel={expense ? "Save changes" : "Record expense"}
         onClose={() => setEditor(null)} onSuccess={() => { setNotice("Expense saved."); list.refresh(!expense); }}
         onSave={async (form) => {
           const input = {
@@ -87,7 +99,8 @@ export default function ExpensesPage() {
             amountNpr: fieldNumber(form, "amount") ?? Number.NaN, date: fieldText(form, "date"),
             branchId: fieldText(form, "branch"), paymentMethod: fieldText(form, "payment"), notes: fieldText(form, "notes"),
           };
-          return expense ? updateExpense(cafeId, expense.id, user.uid, input) : createExpense(cafeId, user.uid, input);
+          const requestId = mutationId.current ??= crypto.randomUUID();
+          return expense ? updateExpense(cafeId, expense.id, user.uid, input, requestId) : createExpense(cafeId, user.uid, input, requestId);
         }}>
         <TextField label="Description" name="description" required maxLength={250} defaultValue={expense?.description} wide />
         <SelectField label="Category" name="category" required options={categoryOptions} defaultValue={expense?.category ?? "ingredients"} />

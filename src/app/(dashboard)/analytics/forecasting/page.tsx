@@ -5,7 +5,7 @@ export default function WorkspacePage() {
   return (
     <>
       <PageHeader title="Forecasting" />
-      <EmptyState title="No forecasts yet" description="Forecasts require enough historical activity and a forecasting pipeline." />
+      <EmptyState title="Forecasting is planned" description="Forecasts require an established sales history and a forecasting pipeline." />
     </>
   );
 }

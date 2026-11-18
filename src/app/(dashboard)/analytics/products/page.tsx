@@ -1,11 +1,3 @@
-import { EmptyState } from "@/components/ui/EmptyState";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { ProductAnalyticsPage } from "@/components/analytics/EntityReports";
 
-export default function WorkspacePage() {
-  return (
-    <>
-      <PageHeader title="Products analytics" />
-      <EmptyState title="No product analytics" description="Product performance will appear once sales data becomes available." />
-    </>
-  );
-}
+export default ProductAnalyticsPage;

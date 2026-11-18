@@ -16,3 +16,18 @@ export function nepalStartOfDay(value: string) {
   }
   return date;
 }
+
+const nepalHour = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kathmandu", hour: "2-digit", hourCycle: "h23",
+});
+const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+
+export function nepalBusinessPeriod(date: Date) {
+  const businessDate = nepalDateInput(date);
+  const hourText = nepalHour.format(date);
+  const dayOfWeekNumber = new Date(`${businessDate}T00:00:00Z`).getUTCDay();
+  return {
+    businessDate, businessMonth: businessDate.slice(0, 7), hour: Number(hourText), hourKey: `${businessDate}T${hourText}`,
+    dayOfWeekNumber, dayOfWeek: weekdays[dayOfWeekNumber],
+  };
+}

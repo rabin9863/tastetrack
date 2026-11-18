@@ -1,5 +1,7 @@
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { BILLS_COLLECTION, ORDERS_COLLECTION } from "@/constants/firestore";
+import { applyCheckoutAnalytics, prepareCheckoutAnalytics } from "@/services/server/analytics/checkout";
+import { analyticsEvent } from "@/services/server/analytics/records";
 import { authorizeSale, salesId, SalesRequestError } from "@/services/server/salesAccess";
 import { commitStockChanges, prepareStockChanges, prepareStockRestorations, readRecipeDeductions } from "@/services/server/salesInventory";
 import {
@@ -45,6 +47,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
   const orderRef = db.collection(ORDERS_COLLECTION).doc(openOrder?.id ?? checkoutId);
   const billRef = db.collection(BILLS_COLLECTION).doc(orderRef.id);
   const requestHash = salesRequestHash(input);
+  const eventRef = analyticsEvent(db, cafeId, "checkout", checkoutId);
 
   return db.runTransaction(async (transaction) => {
     const { cafeName, branchName, userName } = await authorizeSale(transaction, db, uid, cafeId, branchId, "orders:create", startedAt);
@@ -67,6 +70,9 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
       }
     } else if (active || orderType === "dine_in") {
       throw new SalesRequestError("Open a table and save its dine-in order before checking out.", 409);
+    }
+    if ((await transaction.get(eventRef)).exists) {
+      throw new SalesRequestError("This checkout was already used for another order.", 409);
     }
     const tableId = active?.tableId ?? null;
     if ((orderType === "dine_in") !== Boolean(tableId)) {
@@ -96,18 +102,26 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
       tableId, tableName: table?.table.name ?? null, items,
       itemQuantity: items.reduce((quantity, item) => quantity + item.quantity, 0), ...totals, paymentStatus: "paid", paymentMethod,
     };
+    const recordedAt = new Date();
+    const paidAt = Timestamp.fromDate(recordedAt);
+    const analytics = await prepareCheckoutAnalytics(transaction, db, {
+      ...shared, ...issuer, issuedByUserId: uid, discountType: discount?.type ?? null, recordedAt,
+    });
     const completed = {
       ...shared, checkoutId, checkoutHash: requestHash, completedByUserId: uid, billId: billRef.id, billNumber,
       status: "completed", discountType: discount?.type ?? null, discountValue: discount?.value ?? null,
-      notes, confirmedAt: timestamp, completedAt: timestamp, cancelledAt: null, updatedAt: timestamp,
+      notes, confirmedAt: paidAt, completedAt: paidAt, cancelledAt: null, updatedAt: timestamp,
       stockDeductions: stock.map(({ inventoryItemId, quantityMilli }) => ({ inventoryItemId, quantityMilli })),
     };
     transaction.set(counter.ref, { sequence, orderSequence, updatedAt: timestamp }, { merge: true });
     if (active) transaction.update(orderRef, completed);
-    else transaction.create(orderRef, { ...completed, ...issuer, createdByUserId: uid, createdAt: timestamp });
+    else transaction.create(orderRef, { ...completed, ...issuer, createdByUserId: uid, createdAt: paidAt });
     transaction.create(billRef, {
-      ...shared, ...issuer, orderId: orderRef.id, billNumber, issuedByUserId: uid, issuedAt: timestamp, createdAt: timestamp,
+      ...shared, ...issuer, orderId: orderRef.id, billNumber, issuedByUserId: uid, issuedAt: paidAt, createdAt: paidAt,
     });
+    transaction.create(eventRef, { cafeId, branchId, kind: "checkout", sourceId: orderRef.id, eventId: checkoutId,
+      occurredAt: paidAt, createdAt: timestamp });
+    applyCheckoutAnalytics(transaction, db, analytics);
     releaseTable(transaction, table);
     if (customer && customerRef) {
       const totalOrders = (customer.totalOrders ?? 0) + 1;
@@ -123,7 +137,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
         firstVisitAt: customer.firstVisitAt ?? timestamp, lastVisitAt: timestamp, updatedAt: timestamp,
       });
     }
-    commitStockChanges(transaction, db, input, stock, { orderId: orderRef.id, orderNumber, uid, type: "usage" });
+    commitStockChanges(transaction, db, input, stock, { orderId: orderRef.id, orderNumber, uid, type: "usage", occurredAt: paidAt });
     return { orderId: orderRef.id, billId: billRef.id, billNumber, totalNpr: totals.totalNpr };
   });
 }
