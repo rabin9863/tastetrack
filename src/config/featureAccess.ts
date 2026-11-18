@@ -2,6 +2,8 @@ import type { PlanFeature } from "@/config/plans";
 
 const routeFeatures: Readonly<Record<string, PlanFeature>> = {
   "/dashboard": "dashboard",
+  "/tables": "pos",
+  "/takeaway": "pos",
   "/pos": "pos",
   "/orders": "orders",
   "/bills": "billing",

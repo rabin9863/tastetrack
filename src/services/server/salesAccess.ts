@@ -51,7 +51,7 @@ export async function authorizeSale(
     || (role === "cafe_staff" && !membership.branchIds?.includes(branchId))) {
     throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
   }
-  if (!subscribed || !hasPlanFeature(plan, "orders") || (permission === "orders:create"
+  if (!subscribed || !hasPlanFeature(plan, "orders") || (permission !== "orders:cancel"
     && (!hasPlanFeature(plan, "pos") || !hasPlanFeature(plan, "billing")))) {
     throw new SalesRequestError("An active POS, orders, and billing subscription is required.", 403);
   }

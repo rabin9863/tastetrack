@@ -1,16 +1,14 @@
-import { createHash } from "node:crypto";
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
-import {
-  BILLS_COLLECTION, CUSTOMERS_COLLECTION, MENU_ITEMS_COLLECTION, ORDERS_COLLECTION,
-  SALES_COUNTERS_COLLECTION, STAFF_PROFILES_COLLECTION,
-} from "@/constants/firestore";
+import { BILLS_COLLECTION, ORDERS_COLLECTION } from "@/constants/firestore";
 import { authorizeSale, salesId, SalesRequestError } from "@/services/server/salesAccess";
 import { commitStockChanges, prepareStockChanges, prepareStockRestorations, readRecipeDeductions } from "@/services/server/salesInventory";
-import type { Customer, MenuItem, StaffProfile } from "@/types/coreDomain";
-import { orderTypes, paymentMethods, type CheckoutInput, type CheckoutResult, type Order, type SaleDiscount } from "@/types/sales";
-import { optionalText } from "@/utils/coreValidation";
-import { nepalDateInput } from "@/utils/nepalDate";
-import { calculateLineTotal, calculateSale, divideRounded, MAX_CART_LINES, MAX_LINE_QUANTITY, nprToPaisa } from "@/utils/saleMath";
+import {
+  dailySalesCounter, draftMatchesSaved, operationId, orderRevision, parseOrderDraft, readSaleItems, readSalesCustomer,
+  readSaleStaff, salesRequestHash,
+} from "@/services/server/salesRecords";
+import { readOccupiedTable, releaseTable } from "@/services/server/tableService";
+import { paymentMethods, type CheckoutInput, type CheckoutResult, type Order, type SaleDiscount } from "@/types/sales";
+import { calculateSale, divideRounded, nprToPaisa } from "@/utils/saleMath";
 
 function parseDiscount(discount: CheckoutInput["discount"]): SaleDiscount | null {
   if (discount === null) return null;
@@ -25,116 +23,92 @@ function parseDiscount(discount: CheckoutInput["discount"]): SaleDiscount | null
 }
 
 export function parseCheckout(body: unknown): CheckoutInput {
+  const { cafeId, branchId, items, customerId, orderType, notes } = parseOrderDraft(body);
   const input = body as CheckoutInput;
-  if (!input || !Array.isArray(input.items) || input.items.length < 1 || input.items.length > MAX_CART_LINES) {
-    throw new SalesRequestError(`Add between 1 and ${MAX_CART_LINES} different menu items.`);
+  if (typeof input.paymentMethod !== "string" || !Object.hasOwn(paymentMethods, input.paymentMethod)) {
+    throw new SalesRequestError("Choose a payment method.");
   }
-  const checkoutId = salesId(input.checkoutId);
-  if (!/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(checkoutId)) {
-    throw new SalesRequestError("Start a new checkout and try again.");
-  }
-  if (typeof input.orderType !== "string" || !Object.hasOwn(orderTypes, input.orderType)
-    || typeof input.paymentMethod !== "string" || !Object.hasOwn(paymentMethods, input.paymentMethod)) {
-    throw new SalesRequestError("Choose an order type and payment method.");
-  }
-  if (input.notes != null && typeof input.notes !== "string") throw new SalesRequestError("Enter valid order notes.");
-  const items = input.items.map((entry) => {
-    if (!entry || !Number.isInteger(entry.quantity) || entry.quantity < 1 || entry.quantity > MAX_LINE_QUANTITY
-      || typeof entry.unitPriceNpr !== "number") {
-      throw new SalesRequestError("Check the prices and quantities in your cart.");
-    }
-    return { menuItemId: salesId(entry.menuItemId), quantity: entry.quantity, unitPriceNpr: nprToPaisa(entry.unitPriceNpr) / 100 };
-  });
-  if (new Set(items.map(({ menuItemId }) => menuItemId)).size !== items.length) {
-    throw new SalesRequestError("Combine duplicate menu items in the cart.");
-  }
-  items.sort((left, right) => left.menuItemId < right.menuItemId ? -1 : 1);
+  const openOrder = input.openOrder == null ? undefined : {
+    id: operationId(input.openOrder.id), revision: orderRevision(input.openOrder.revision, 1),
+  };
   return {
-    cafeId: salesId(input.cafeId), branchId: salesId(input.branchId), checkoutId, items,
-    customerId: input.customerId === null ? null : salesId(input.customerId), orderType: input.orderType,
-    discount: parseDiscount(input.discount), paymentMethod: input.paymentMethod, notes: optionalText(input.notes, "order notes", 500),
+    cafeId, branchId, checkoutId: operationId(input.checkoutId), items, customerId, orderType,
+    discount: parseDiscount(input.discount), paymentMethod: input.paymentMethod, notes,
+    ...(openOrder ? { openOrder } : {}),
   };
 }
 
 export async function checkout(db: Firestore, uid: string, input: CheckoutInput): Promise<CheckoutResult> {
-  const { cafeId, branchId, checkoutId, customerId, discount, orderType, paymentMethod, notes } = input;
+  const { cafeId, branchId, checkoutId, customerId, discount, orderType, paymentMethod, notes, openOrder } = input;
   const startedAt = new Date();
-  const day = nepalDateInput(startedAt).replaceAll("-", "");
-  const counter = db.collection(SALES_COUNTERS_COLLECTION).doc(cafeId).collection("branches").doc(branchId).collection("days").doc(day);
-  const orderRef = db.collection(ORDERS_COLLECTION).doc(checkoutId);
-  const billRef = db.collection(BILLS_COLLECTION).doc(checkoutId);
-  const customerRef = customerId ? db.collection(CUSTOMERS_COLLECTION).doc(customerId) : null;
-  const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-  const menuRefs = input.items.map(({ menuItemId }) => db.collection(MENU_ITEMS_COLLECTION).doc(menuItemId));
-  const staffQuery = db.collection(STAFF_PROFILES_COLLECTION)
-    .where("cafeId", "==", cafeId).where("userId", "==", uid).where("employmentStatus", "==", "active").limit(1);
+  const counter = dailySalesCounter(db, cafeId, branchId, startedAt);
+  const orderRef = db.collection(ORDERS_COLLECTION).doc(openOrder?.id ?? checkoutId);
+  const billRef = db.collection(BILLS_COLLECTION).doc(orderRef.id);
+  const requestHash = salesRequestHash(input);
 
   return db.runTransaction(async (transaction) => {
     const { cafeName, branchName, userName } = await authorizeSale(transaction, db, uid, cafeId, branchId, "orders:create", startedAt);
     const recorded = (await transaction.get(orderRef)).data();
-    if (recorded) {
-      if (recorded.cafeId !== cafeId || recorded.branchId !== branchId || recorded.createdByUserId !== uid
-        || recorded.checkoutHash !== requestHash) {
-        throw new SalesRequestError("This checkout was already used. Start a new order.", 409);
+    if (recorded?.status === "completed") {
+      if (recorded.cafeId !== cafeId || recorded.branchId !== branchId
+        || (recorded.completedByUserId ?? recorded.createdByUserId) !== uid
+        || (recorded.checkoutId ?? orderRef.id) !== checkoutId || recorded.checkoutHash !== requestHash) {
+        throw new SalesRequestError("This checkout was already used. Open the order history for the receipt.", 409);
       }
       return { orderId: orderRef.id, billId: recorded.billId, billNumber: recorded.billNumber, totalNpr: recorded.totalNpr };
     }
-
-    const [menuRecords, customerRecord, counterRecord, staffRecord] = await Promise.all([
-      transaction.getAll(...menuRefs),
-      customerRef ? transaction.get(customerRef) : null,
-      transaction.get(counter),
-      transaction.get(staffQuery),
-    ]);
-    const customer = customerRecord?.data() as Customer | undefined;
-    if (customerId && (customer?.cafeId !== cafeId || customer.status !== "active")) {
-      throw new SalesRequestError("The selected customer is unavailable. Select another customer or use Walk-in.", 409);
+    const active = recorded as Order | undefined;
+    if (openOrder) {
+      if (active?.cafeId !== cafeId || active.branchId !== branchId || active.status !== "open" || active.paymentStatus !== "unpaid") {
+        throw new SalesRequestError("This order is no longer open in this branch.", 409);
+      }
+      if (active.revision !== openOrder.revision || !draftMatchesSaved(input, active)) {
+        throw new SalesRequestError("Reload or save the latest order before checking out.", 409);
+      }
+    } else if (active || orderType === "dine_in") {
+      throw new SalesRequestError("Open a table and save its dine-in order before checking out.", 409);
     }
-    const staff = staffRecord.docs[0];
-    const staffProfile = staff?.data() as StaffProfile | undefined;
-    const orderedItems = menuRecords.map((record, index) => {
-      const menu = record.data() as MenuItem | undefined;
-      const { quantity, unitPriceNpr } = input.items[index];
-      if (menu?.cafeId !== cafeId || menu.status !== "active") {
-        const name = menu?.cafeId === cafeId ? menu.name : "A menu item";
-        throw new SalesRequestError(`${name} is no longer available. Refresh the menu and review your cart.`, 409);
-      }
-      const currentPrice = nprToPaisa(menu.sellingPriceNpr);
-      if (currentPrice !== nprToPaisa(unitPriceNpr)) {
-        throw new SalesRequestError(`The price of ${menu.name} changed. Refresh the menu and review your cart.`, 409);
-      }
-      return { menu: { ...menu, id: record.id }, quantity, unitPriceNpr: currentPrice / 100 };
-    });
+    const tableId = active?.tableId ?? null;
+    if ((orderType === "dine_in") !== Boolean(tableId)) {
+      throw new SalesRequestError("This order has an invalid table assignment.", 409);
+    }
+    const table = tableId ? await readOccupiedTable(transaction, db, input, tableId, orderRef.id) : null;
+    const [orderedItems, customerRecord, counterRecord, issuer] = await Promise.all([
+      readSaleItems(transaction, db, cafeId, input.items, active?.items),
+      readSalesCustomer(transaction, db, input),
+      transaction.get(counter.ref),
+      readSaleStaff(transaction, db, cafeId, uid, userName),
+    ]);
+    const customer = customerRecord?.customer;
+    const customerRef = customerRecord?.ref;
     const totals = calculateSale(orderedItems, discount);
-    const items = orderedItems.map(({ menu, quantity, unitPriceNpr }) => {
-      const amount = calculateLineTotal(unitPriceNpr, quantity) / 100;
-      return {
-        menuItemId: menu.id, name: menu.name, categoryId: menu.categoryId ?? null, unitPriceNpr, quantity,
-        estimatedUnitCostNpr: menu.estimatedCostNpr ?? null, lineSubtotalNpr: amount, lineTotalNpr: amount,
-      };
-    });
+    const items = orderedItems.map(({ item }) => item);
     const deductions = await readRecipeDeductions(transaction, db, cafeId, orderedItems);
     const stock = await prepareStockChanges(transaction, db, input, deductions);
-    const sequence = (counterRecord.data()?.sequence ?? 0) + 1;
-    if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error("Invalid daily sales counter.");
-    const suffix = `${day}-${String(sequence).padStart(4, "0")}`;
-    const orderNumber = `ORD-${suffix}`;
-    const billNumber = `BILL-${suffix}`;
+    const current = counterRecord.data();
+    const sequence = (current?.sequence ?? 0) + 1;
+    const orderSequence = (current?.orderSequence ?? current?.sequence ?? 0) + (active ? 0 : 1);
+    const orderNumber = active?.orderNumber ?? counter.number("ORD", orderSequence);
+    const billNumber = counter.number("BILL", sequence);
     const timestamp = FieldValue.serverTimestamp();
     const shared = {
       cafeId, branchId, cafeName, branchName, orderNumber, orderType, customerId, customerName: customer?.name ?? null,
-      staffProfileId: staff?.id ?? null, staffName: staffProfile?.displayName ?? userName, items,
-      itemQuantity: items.reduce((quantity, item) => quantity + item.quantity, 0), ...totals,
-      paymentStatus: "paid", paymentMethod, createdAt: timestamp,
+      tableId, tableName: table?.table.name ?? null, items,
+      itemQuantity: items.reduce((quantity, item) => quantity + item.quantity, 0), ...totals, paymentStatus: "paid", paymentMethod,
     };
-    transaction.set(counter, { sequence, updatedAt: timestamp });
-    transaction.create(orderRef, {
-      ...shared, createdByUserId: uid, checkoutHash: requestHash, billId: billRef.id, billNumber,
+    const completed = {
+      ...shared, checkoutId, checkoutHash: requestHash, completedByUserId: uid, billId: billRef.id, billNumber,
       status: "completed", discountType: discount?.type ?? null, discountValue: discount?.value ?? null,
       notes, confirmedAt: timestamp, completedAt: timestamp, cancelledAt: null, updatedAt: timestamp,
       stockDeductions: stock.map(({ inventoryItemId, quantityMilli }) => ({ inventoryItemId, quantityMilli })),
+    };
+    transaction.set(counter.ref, { sequence, orderSequence, updatedAt: timestamp }, { merge: true });
+    if (active) transaction.update(orderRef, completed);
+    else transaction.create(orderRef, { ...completed, ...issuer, createdByUserId: uid, createdAt: timestamp });
+    transaction.create(billRef, {
+      ...shared, ...issuer, orderId: orderRef.id, billNumber, issuedByUserId: uid, issuedAt: timestamp, createdAt: timestamp,
     });
-    transaction.create(billRef, { ...shared, orderId: orderRef.id, billNumber, issuedByUserId: uid, issuedAt: timestamp });
+    releaseTable(transaction, table);
     if (customer && customerRef) {
       const totalOrders = (customer.totalOrders ?? 0) + 1;
       const totalVisits = (customer.totalVisits ?? 0) + 1;
@@ -167,14 +141,16 @@ export async function cancelOrder(db: Firestore, uid: string, body: unknown) {
       throw new SalesRequestError("Refund workflow not implemented.", 409);
     }
     if (order.status === "cancelled") return { orderId: orderRef.id };
-    if (!["draft", "confirmed"].includes(order.status) || order.paymentStatus !== "unpaid") {
+    if (!["open", "draft", "confirmed"].includes(order.status) || order.paymentStatus !== "unpaid") {
       throw new SalesRequestError("This order cannot be cancelled.", 409);
     }
-    const stock = await prepareStockRestorations(transaction, db, order);
+    const table = order.tableId ? await readOccupiedTable(transaction, db, order, order.tableId, orderRef.id) : null;
+    const stock = order.status === "open" ? [] : await prepareStockRestorations(transaction, db, order);
     const timestamp = FieldValue.serverTimestamp();
     transaction.update(orderRef, {
       status: "cancelled", paymentStatus: "cancelled", cancelledAt: timestamp, cancelledByUserId: uid, updatedAt: timestamp,
     });
+    releaseTable(transaction, table);
     commitStockChanges(transaction, db, order, stock, { orderId: orderRef.id, orderNumber: order.orderNumber, uid, type: "purchase" });
     return { orderId: orderRef.id };
   });

@@ -1,6 +1,6 @@
 # Billing architecture
 
-A paid checkout creates one immutable bill at `bills/{billId}` with the same document ID as the order. The bill links to the order and copies the line, amount, cafe, branch, customer, and staff snapshots. It records the issuer, issue timestamp, and selected payment method. The order and bill share one branch-scoped daily sequence. See [Order architecture](ORDER_ARCHITECTURE.md).
+A paid checkout creates one immutable bill at `bills/{billId}` with the same document ID as the order. The bill links to the order and copies the line, amount, cafe, branch, customer, and staff snapshots. It records the issuer, issue timestamp, and selected payment method. Checkout allocates the bill number from its branch’s daily bill sequence. A previously saved order retains the order number assigned when it opened. See [Order architecture](ORDER_ARCHITECTURE.md).
 
 ## Money and discounts
 

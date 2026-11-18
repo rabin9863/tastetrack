@@ -1,7 +1,5 @@
 # Firestore operational architecture
 
-**Write once, aggregate once, read small forever.**
-
 ## Operational reads
 
 Every top-level operational list filters by exact `cafeId`. The app uses one-time server reads with 20 displayed rows and one look-ahead document. Previous and next controls use document snapshots with `startAfter`. Scoped point lookups use the cafe ID and document ID with a limit of one. Rules enforce a maximum query limit of 21 for the operational collections. The stock balance query scopes to a café and branch through its parent path.
@@ -16,8 +14,12 @@ Every top-level operational list filters by exact `cafeId`. The app uses one-tim
 | Inventory definitions | Cafe ID and optional status, most recently created first |
 | Branch balances | Cafe and branch path, matching document IDs from the loaded item page |
 | Inventory movements | Cafe ID, branch ID, and inventory item ID, most recent movement first |
+| Tables | Cafe ID and branch ID, configured sort order ascending |
+| Open orders by type | Cafe ID, branch ID, order type, open status, most recent creation first |
+| Orders | Cafe ID, branch ID, optional status, payment and date, most recent creation first |
+| Bills | Cafe ID, branch ID, optional payment and date, most recent issue first |
 
-The menu joins category names by the unique category IDs on the loaded page. Staff joins membership roles only for linked UIDs on the loaded page. These reads are cafe-scoped with bounded results. The table name and SKU searches filter the page already loaded in memory. Phone lookup is a server-side exact match. Full-text search and cross-page name search would need a dedicated index or search service.
+The menu joins category names by the unique category IDs on the loaded page. Staff joins membership roles only for linked UIDs on the loaded page. These reads are cafe-scoped with bounded results. Name and SKU searches filter the page already loaded in memory. Phone lookup is a server-side exact match. Full-text search and cross-page name search would need a dedicated index or search service.
 
 ## Deploying the rules and indexes
 
@@ -31,4 +33,10 @@ Operational reads and writes are scoped to active cafe memberships. Staff can re
 
 Use the existing Auth and Firestore emulators against `demo-tastetrack` to try the forms or inspect sample record shapes in [CORE_DOMAIN_MODEL.md](CORE_DOMAIN_MODEL.md). Demo pages use the existing separate mock data. Production collections are populated through authenticated operations.
 
-Future order and import processing should update summary and branch stock documents after validated source events. Business analytics must query those maintained summaries rather than rescan operational lists or historical ledgers.
+Checkout updates customer summaries and branch stock after a validated payment record. Future imports can apply the same source-event pattern. Business analytics must query those maintained summaries rather than rescan operational lists or historical ledgers.
+
+## Table and takeaway consistency
+
+Table reads use cafe and branch filters with the standard cursor limit. The floor reads the active order summary directly from each occupied table. Opening a table reads its linked order by ID. The takeaway queue queries open orders by cafe, branch, and type. The floor and the typed open queue each add one composite index.
+
+Sales and table writes use the existing Node.js Admin SDK identity. Browser rules grant scoped table and sales reads. The service checks role, active branch, subscription, and order revision before mutation. All occupancy writes are paired with the corresponding open-order change in one transaction. Deploy the updated rules and indexes together. See [Table operations](TABLE_OPERATIONS.md).

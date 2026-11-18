@@ -27,6 +27,6 @@ export async function handleSalesRequest<T>(
     if (error instanceof SalesRequestError) return Response.json({ message: error.message }, { status: error.status });
     if (error instanceof CoreValidationError) return Response.json({ message: error.message }, { status: 400 });
     console.error("TasteTrack sales transaction", error);
-    return Response.json({ message: "The transaction could not be confirmed. Retry this checkout before starting a new order." }, { status: 503 });
+    return Response.json({ message: "The change could not be confirmed. Retry the same action to check its result." }, { status: 503 });
   }
 }

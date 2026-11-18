@@ -1,24 +1,26 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
 import { CheckCircle2, Minus, Plus, Printer, ShoppingBag, Trash2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { SelectField, TextAreaField, TextField } from "@/components/operations/Fields";
-import { OperationDialog } from "@/components/operations/OperationEditor";
+import { OperationDialog, OperationEditor } from "@/components/operations/OperationEditor";
 import { PosCatalog } from "@/components/operations/PosCatalog";
 import { PosCustomer, type PosCustomerSelection } from "@/components/operations/PosCustomer";
 import { Button, buttonStyles } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { SaleSubmissionError, submitCheckout } from "@/services/sales";
+import { SaleSubmissionError, submitCheckout, submitOrderCancellation } from "@/services/sales";
+import { submitOpenOrder } from "@/services/tableOperations";
+import type { SaveOpenOrderInput } from "@/types/tableOperations";
 import type { MenuItem } from "@/types/coreDomain";
-import { orderTypes, paymentMethods, type CartEntry, type CheckoutInput, type CheckoutResult, type DiscountType, type OrderType, type PaymentMethod, type SaleDiscount } from "@/types/sales";
-import { coreErrorMessage } from "@/utils/coreValidation";
+import { orderTypes, paymentMethods, type CartEntry, type CheckoutInput, type CheckoutResult, type DiscountType, type Order, type OrderType, type PaymentMethod, type SaleDiscount } from "@/types/sales";
+import { CoreValidationError, coreErrorMessage } from "@/utils/coreValidation";
 import { calculateLineTotal, calculateSale, formatSaleNpr, MAX_CART_LINES, MAX_LINE_QUANTITY, nprToPaisa } from "@/utils/saleMath";
 
 type CartLine = CartEntry & { name: string };
 
-const orderTypeOptions = Object.entries(orderTypes).map(([value, label]) => ({ value, label }));
 const paymentOptions = Object.entries(paymentMethods) as [PaymentMethod, string][];
 
 function CheckoutDialog({
@@ -108,17 +110,68 @@ function CheckoutDialog({
 }
 
 export function PosWorkspace({
-  cafeId, cafeName, branchId, branchName, user, canCreateCustomer,
+  cafeId, cafeName, branchId, branchName, user, canCreateCustomer, canCancelOrder, orderType,
+  table, order, onReload, onSave,
 }: {
-  cafeId: string; cafeName: string; branchId: string; branchName: string; user: User; canCreateCustomer: boolean;
+  cafeId: string; cafeName: string; branchId: string; branchName: string; user: User;
+  canCreateCustomer: boolean; canCancelOrder: boolean; orderType: OrderType;
+  table?: { id: string; name: string }; order: Order | null; onReload?: () => void; onSave: (id: string) => void;
 }) {
-  const [cart, setCart] = useState<CartLine[]>([]);
+  const router = useRouter();
+  const [cart, setCart] = useState<CartLine[]>(() => order?.items ?? []);
   const [cartMessage, setCartMessage] = useState("");
-  const [customer, setCustomer] = useState<PosCustomerSelection | null>(null);
-  const [orderType, setOrderType] = useState<OrderType>("dine_in");
-  const [notes, setNotes] = useState("");
+  const [customer, setCustomer] = useState<PosCustomerSelection | null>(() => order?.customerId
+    ? { id: order.customerId, name: order.customerName ?? "Customer" } : null);
+  const [notes, setNotes] = useState(order?.notes ?? "");
   const [reviewing, setReviewing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [result, setResult] = useState<CheckoutResult | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [pendingSave, setPendingSave] = useState<SaveOpenOrderInput | null>(null);
+  const savingRef = useRef(false);
+  const draftId = useRef<string | null>(null);
+  const destination = table ? "/tables" : "/takeaway";
+  const customerId = customer?.id ?? null;
+  const draft = { cafeId, branchId, orderType, customerId, notes,
+    items: cart.map(({ menuItemId, quantity, unitPriceNpr }) => ({ menuItemId, quantity, unitPriceNpr })),
+  };
+  const dirty = !order || customerId !== order.customerId || notes !== (order.notes ?? "")
+    || cart.length !== order.items.length || cart.some((line, index) => {
+      const saved = order.items[index];
+      return line.menuItemId !== saved.menuItemId || line.quantity !== saved.quantity || line.unitPriceNpr !== saved.unitPriceNpr;
+    });
+  const openOrder = order?.revision ? { id: order.id, revision: order.revision } : undefined;
+  const canCheckout = cart.length > 0 && !pendingSave && (order ? !dirty : !table);
+
+  async function save() {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError("");
+    draftId.current ??= crypto.randomUUID();
+    const input = pendingSave ?? {
+      ...draft, id: order?.id ?? draftId.current, mutationId: crypto.randomUUID(),
+      revision: order?.revision ?? 0, tableId: table?.id ?? null,
+    };
+    try {
+      const record = await submitOpenOrder(user, input);
+      setPendingSave(null);
+      onSave(record.id);
+    } catch (error) {
+      setPendingSave(error instanceof SaleSubmissionError && error.uncertain ? input : null);
+      setSaveError(error instanceof Error ? error.message : "The order couldn’t be saved. Try again.");
+    } finally {
+      setSaving(false);
+      savingRef.current = false;
+    }
+  }
+
+  function finish() {
+    if (table || order) router.replace(destination);
+    else setResult(null);
+  }
+
   const cartQuantity = cart.reduce((count, item) => count + item.quantity, 0);
   let subtotal: number | null = null;
   try {
@@ -152,14 +205,16 @@ export function PosWorkspace({
 
   return (
     <>
-      <PageHeader title="Point of sale" description={`${cafeName} · ${branchName}`} actions={
+      <PageHeader title={table?.name ?? (order ? `Takeaway · ${order.orderNumber}` : "New Takeaway")}
+        description={`${cafeName} · ${branchName}${table && !order ? " · This table is currently available." : ""}`} actions={
         <>
-          <Link href="/orders" className={buttonStyles({ variant: "outline" })}>Order history</Link>
+          <Link href={destination} className={buttonStyles({ variant: "outline" })}>{table ? "Table floor" : "Open takeaways"}</Link>
+          {onReload && <Button variant="outline" onClick={onReload} disabled={saving || Boolean(pendingSave)}>Reload order</Button>}
           <a href="#cart-title" className={buttonStyles({ variant: "outline", className: "md:hidden" })}>View cart ({cartQuantity})</a>
         </>
       } />
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_minmax(17rem,0.47fr)] xl:grid-cols-[minmax(0,1fr)_minmax(21rem,0.48fr)]">
-        <PosCatalog cafeId={cafeId} onAdd={addItem} cartIds={new Set(cart.map(({ menuItemId }) => menuItemId))} />
+        <fieldset disabled={saving || Boolean(pendingSave)} className="min-w-0"><PosCatalog cafeId={cafeId} onAdd={addItem} cartIds={new Set(cart.map(({ menuItemId }) => menuItemId))} /></fieldset>
         <section aria-labelledby="cart-title" className="rounded-xl border border-slate-200 bg-white shadow-sm md:sticky md:top-20">
           <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-4 sm:px-5">
             <ShoppingBag className="size-5 text-red-700" aria-hidden="true" />
@@ -167,47 +222,57 @@ export function PosWorkspace({
             <span className="ml-auto text-sm text-slate-600">{cartQuantity} {cartQuantity === 1 ? "item" : "items"}</span>
           </div>
           <div className="space-y-4 p-4 sm:p-5">
-            <PosCustomer cafeId={cafeId} customer={customer} onChange={setCustomer} canCreate={canCreateCustomer} />
-            <SelectField label="Order type" value={orderType} options={orderTypeOptions}
-              onChange={(event) => setOrderType(event.target.value as OrderType)} />
-            {cart.length === 0
-              ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-8 text-center text-sm text-slate-600">Select a menu item to start the order.</p>
-              : <ul className="max-h-[42vh] divide-y divide-slate-100 overflow-y-auto" aria-label="Cart items">
-                {cart.map((line) => (
-                  <li key={line.menuItemId} className="py-3 first:pt-0">
-                    <div className="flex justify-between gap-2 text-sm">
-                      <p className="min-w-0 break-words font-semibold">{line.name}</p>
-                      <p className="shrink-0 font-semibold tabular-nums">{formatSaleNpr(calculateLineTotal(line.unitPriceNpr, line.quantity) / 100)}</p>
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="mr-auto text-xs text-slate-600">{formatSaleNpr(line.unitPriceNpr)} each</span>
-                      <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line.menuItemId, -1)}
-                        disabled={line.quantity <= 1} aria-label={`Decrease ${line.name} quantity`}><Minus className="size-4" /></Button>
-                      <span className="min-w-5 text-center text-sm font-semibold tabular-nums" aria-label={`${line.name} quantity`}>{line.quantity}</span>
-                      <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line.menuItemId, 1)}
-                        disabled={line.quantity >= MAX_LINE_QUANTITY} aria-label={`Increase ${line.name} quantity`}><Plus className="size-4" /></Button>
-                      <Button variant="ghost" size="sm" className="size-9 px-0 text-red-800" aria-label={`Remove ${line.name}`}
-                        onClick={() => { setCart((rows) => rows.filter(({ menuItemId }) => menuItemId !== line.menuItemId)); setCartMessage(""); }}><Trash2 className="size-4" /></Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>}
-            {cartMessage && <p role="status" className="text-sm text-red-800">{cartMessage}</p>}
-            {cart.length > 0 && <TextAreaField label="Notes (optional)" placeholder="Less sugar" rows={2} maxLength={500}
-              value={notes} onChange={(event) => setNotes(event.target.value)} />}
-            <div className="border-t border-slate-200 pt-4">
+            <fieldset disabled={saving || Boolean(pendingSave)} className="min-w-0 space-y-4">
+              <p className="text-sm text-slate-600">{orderTypes[orderType]}{order && ` · ${order.orderNumber} · Open`}</p>
+              <PosCustomer cafeId={cafeId} customer={customer} onChange={setCustomer} canCreate={canCreateCustomer} />
+              {cart.length === 0
+                ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-8 text-center text-sm text-slate-600">Select a menu item to start the order.</p>
+                : <ul className="max-h-[42vh] divide-y divide-slate-100 overflow-y-auto" aria-label="Cart items">
+                  {cart.map((line) => (
+                    <li key={line.menuItemId} className="py-3 first:pt-0">
+                      <div className="flex justify-between gap-2 text-sm">
+                        <p className="min-w-0 break-words font-semibold">{line.name}</p>
+                        <p className="shrink-0 font-semibold tabular-nums">{formatSaleNpr(calculateLineTotal(line.unitPriceNpr, line.quantity) / 100)}</p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="mr-auto text-xs text-slate-600">{formatSaleNpr(line.unitPriceNpr)} each</span>
+                        <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line.menuItemId, -1)}
+                          disabled={line.quantity <= 1} aria-label={`Decrease ${line.name} quantity`}><Minus className="size-4" /></Button>
+                        <span className="min-w-5 text-center text-sm font-semibold tabular-nums" aria-label={`${line.name} quantity`}>{line.quantity}</span>
+                        <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line.menuItemId, 1)}
+                          disabled={line.quantity >= MAX_LINE_QUANTITY} aria-label={`Increase ${line.name} quantity`}><Plus className="size-4" /></Button>
+                        <Button variant="ghost" size="sm" className="size-9 px-0 text-red-800" aria-label={`Remove ${line.name}`}
+                          onClick={() => { setCart((rows) => rows.filter(({ menuItemId }) => menuItemId !== line.menuItemId)); setCartMessage(""); }}><Trash2 className="size-4" /></Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>}
+              {cartMessage && <p role="status" className="text-sm text-red-800">{cartMessage}</p>}
+              {cart.length > 0 && <TextAreaField label="Notes (optional)" placeholder="Less sugar" rows={2} maxLength={500}
+                value={notes} onChange={(event) => setNotes(event.target.value)} />}
+            </fieldset>
+            <div className="space-y-2 border-t border-slate-200 pt-4">
               <div className="mb-3 flex justify-between gap-2 font-semibold text-slate-950">
                 <span>Subtotal</span><span className="tabular-nums">{subtotal == null ? "—" : formatSaleNpr(subtotal)}</span>
               </div>
               {subtotal == null && <p role="alert" className="mb-3 text-sm text-red-800">Split this cart into smaller orders.</p>}
-              <Button size="lg" className="w-full" disabled={!cart.length || subtotal == null} onClick={() => setReviewing(true)}>Checkout</Button>
+              {saveError && <p role="alert" className="text-sm text-red-800">{saveError}</p>}
+              {dirty && (table || order) && cart.length > 0 && <p className="text-xs text-slate-600">Save changes before checkout.</p>}
+              <div className="grid grid-cols-2 gap-2">
+                <Button className="h-11" onClick={() => void save()} disabled={!cart.length || subtotal == null || saving || (!dirty && !pendingSave)}>
+                  {saving ? "Saving…" : pendingSave ? "Retry Save" : "Save Order"}
+                </Button>
+                <Button className="h-11" variant={canCheckout ? "primary" : "outline"} disabled={!canCheckout || subtotal == null || saving}
+                  onClick={() => setReviewing(true)}>Checkout</Button>
+              </div>
+              {order && canCancelOrder && <Button variant="ghost" className="w-full text-red-800" disabled={saving || Boolean(pendingSave)}
+                onClick={() => setCancelling(true)}>Cancel Order</Button>}
             </div>
           </div>
         </section>
       </div>
       {reviewing && <CheckoutDialog user={user} cart={cart}
-        draft={{ cafeId, branchId, items: cart.map(({ menuItemId, quantity, unitPriceNpr }) => ({ menuItemId, quantity, unitPriceNpr })),
-          customerId: customer?.id ?? null, orderType, notes }}
+        draft={{ ...draft, ...(openOrder ? { openOrder } : {}) }}
         onClose={() => setReviewing(false)}
         onSuccess={(record) => {
           setResult(record);
@@ -215,10 +280,19 @@ export function PosWorkspace({
           setCart([]);
           setCartMessage("");
           setCustomer(null);
-          setOrderType("dine_in");
           setNotes("");
         }} />}
-      {result && <OperationDialog title="Payment recorded" onClose={() => setResult(null)}>
+      {cancelling && order && <OperationEditor title="Cancel unpaid order"
+        description={table ? "The table will become available for a new order." : "This order will leave the open takeaway list."}
+        submitLabel="Cancel Order" onClose={() => setCancelling(false)} onSuccess={() => router.replace(destination)}
+        onSave={async () => {
+          try {
+            await submitOrderCancellation(user, order);
+          } catch (error) {
+            throw new CoreValidationError(error instanceof Error ? error.message : "The order couldn’t be cancelled.");
+          }
+        }} />}
+      {result && <OperationDialog title="Payment recorded" onClose={finish}>
         <div className="space-y-4 p-5 sm:p-7">
           <div className="flex items-center gap-3 rounded-lg bg-emerald-50 p-4">
             <CheckCircle2 className="size-6 shrink-0 text-emerald-700" aria-hidden="true" />
@@ -228,7 +302,7 @@ export function PosWorkspace({
           <div className="flex flex-wrap justify-end gap-2">
             <Link href={`/bills/${result.billId}?print=1`} className={buttonStyles({ variant: "outline" })}><Printer className="size-4" /> Print Bill</Link>
             <Link href={`/bills/${result.billId}`} className={buttonStyles({ variant: "outline" })}>View Bill</Link>
-            <Button onClick={() => setResult(null)}>New Order</Button>
+            <Button onClick={finish}>{table ? "Back to Tables" : order ? "Back to Takeaway" : "New Order"}</Button>
           </div>
         </div>
       </OperationDialog>}

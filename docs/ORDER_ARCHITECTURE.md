@@ -4,15 +4,17 @@ Orders live at `orders/{orderId}`. Each completed sale records the cafe, branch,
 
 ## Lifecycle
 
-The cashier's cart stays in the browser until checkout. A paid checkout creates a completed order with confirmation and completion timestamps together with its receipt. The model also supports unpaid draft and confirmed orders as a foundation for future workflows. Owners and admins may cancel an unpaid draft or confirmed order. Cancellation records the actor and time and restores previously deducted stock from the recorded deductions in the same transaction. Subsequent cancellation attempts return the existing cancellation. Paid or billed orders return “Refund workflow not implemented.” Order and bill history is retained.
+A table order or saved takeaway begins in `open` with an unpaid payment status. Checkout advances the same document to `completed`. Immediate takeaway checkout creates a completed order directly. The `tableId` and `tableName` snapshots are optional on older records and null for takeaway. The first addition of each saved line records its actor and time. An existing line retains its original price, cost, and addition metadata as its quantity changes.
 
-## Atomic checkout and numbering
+Owners and admins may cancel unpaid open orders. The same transaction releases an attached table. Open orders have no inventory movements to restore. Existing unpaid draft and confirmed orders retain their previous cancellation and stock-restoration behavior. Paid or billed orders return “Refund workflow not implemented.”
 
-The Node.js sales route verifies the Firebase ID token and checks the user's profile, role, cafe, branch assignment, and subscription. One Firestore transaction validates current prices and records, increments the sequence, and creates the order, bill, customer summary change, and recipe stock movements together. Firestore retries conflicting transactions against a fresh view of the documents. [Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions)
+## Transactions and numbering
 
-The checkout UUID is both document IDs. A retry by the same actor with the same normalized request returns the original receipt. A different request targeting an existing UUID receives a conflict. The browser also disables submission while it awaits confirmation.
+The Node.js sales routes verify the Firebase ID token and check profile, role, cafe, branch assignment, and subscription. Saving uses the order revision and updates the attached table and its floor summary atomically. Checkout validates the saved revision and active table reference before writing the paid order, immutable bill, customer summary, recipe stock movements, and table release together. [Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions)
 
-A shared sequence lives at `salesCounters/{cafeId}/branches/{branchId}/days/{YYYYMMDD}` and uses the Asia/Kathmandu date at checkout start. One committed transaction gives the matching `ORD-YYYYMMDD-0001` and `BILL-YYYYMMDD-0001` suffixes. The counter serializes checkouts for one branch and day, so numbers are unique within that scope and can repeat across branches. Separate branches write separate counters. Keep counter documents with their corresponding financial records to preserve numbering continuity.
+A saved order keeps its original ID through payment. Its bill uses that same document ID. For an immediate takeaway, both IDs are the checkout UUID. A successful checkout retains its request UUID, actor, and hash so a retry of the same normalized request returns the original receipt.
+
+The counter at `salesCounters/{cafeId}/branches/{branchId}/days/{YYYYMMDD}` uses the Asia/Kathmandu date and tracks order and bill sequences independently. The first open-order save allocates an `ORD` number. Checkout allocates the `BILL` number on the day payment is recorded. An immediate takeaway allocates both. Existing counters use their legacy sequence as the starting order number. Numbers are unique within their cafe and branch. Order and bill suffixes can differ.
 
 ## Customer summary
 
@@ -20,4 +22,4 @@ An attached active customer gains one visit and one order for each committed sal
 
 ## History and later analytics
 
-Order history filters by branch, Nepal calendar date, status, and payment method with Firestore cursor pagination. Detail pages render historical snapshots. Future analytics can consume the saved transaction dimensions and maintain separate aggregates for sales, products, margins, staff, customers, and time of day.
+Order history distinguishes open, completed, and cancelled orders. It displays the table snapshot when available and filters by branch, Nepal calendar date, status, and payment method with Firestore cursor pagination. Detail pages render historical snapshots. Future analytics can consume the saved transaction dimensions and maintain separate aggregates for sales, products, margins, staff, customers, and time of day.

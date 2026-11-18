@@ -9,7 +9,7 @@ export const paymentMethods = {
 
 export const orderTypes = { dine_in: "Dine In", takeaway: "Takeaway" } as const;
 export const orderStatuses = {
-  draft: "Draft", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled",
+  open: "Open", draft: "Draft", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled",
 } as const;
 
 export type PaymentMethod = keyof typeof paymentMethods;
@@ -32,6 +32,8 @@ export interface OrderItemSnapshot {
   quantity: number;
   lineSubtotalNpr: number;
   lineTotalNpr: number;
+  addedAt?: FirestoreDate;
+  addedByUserId?: string;
 }
 
 export interface StockDeduction {
@@ -51,6 +53,8 @@ interface SaleFields {
   staffName: string;
   orderNumber: string;
   orderType: OrderType;
+  tableId?: string | null;
+  tableName?: string | null;
   items: OrderItemSnapshot[];
   itemQuantity: number;
   subtotalNpr: number;
@@ -61,6 +65,8 @@ interface SaleFields {
 
 export interface Order extends SaleFields {
   createdByUserId: string;
+  revision?: number;
+  customerPhone?: string | null;
   billId?: string | null;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
@@ -90,16 +96,20 @@ export interface CartEntry {
   unitPriceNpr: number;
 }
 
-export interface CheckoutInput {
+export interface OrderDraft {
   cafeId: string;
   branchId: string;
-  checkoutId: string;
   items: CartEntry[];
   customerId: string | null;
   orderType: OrderType;
+  notes: string | null;
+}
+
+export interface CheckoutInput extends OrderDraft {
+  checkoutId: string;
+  openOrder?: { id: string; revision: number };
   discount: SaleDiscount | null;
   paymentMethod: PaymentMethod;
-  notes: string | null;
 }
 
 export interface CheckoutResult {

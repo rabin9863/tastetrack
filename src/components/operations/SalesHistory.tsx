@@ -22,7 +22,7 @@ const statusOptions = [{ value: "", label: "All statuses" }, ...Object.entries(o
 const recordLink = "text-red-800 underline-offset-4 hover:underline";
 
 export function OrderStatusBadge({ status }: { status: OrderStatus }) {
-  return <Badge variant={status === "completed" ? "success" : status === "confirmed" ? "info" : "neutral"}>{orderStatuses[status]}</Badge>;
+  return <Badge variant={status === "completed" ? "success" : status === "open" ? "warning" : status === "confirmed" ? "info" : "neutral"}>{orderStatuses[status]}</Badge>;
 }
 
 const orderColumns = [
@@ -30,6 +30,7 @@ const orderColumns = [
   { label: "Date / time", cell: (order: Order) => formatSalesDate(order.createdAt) },
   { label: "Customer", cell: (order: Order) => order.customerName ?? "Walk-in" },
   { label: "Order type", cell: (order: Order) => orderTypes[order.orderType] },
+  { label: "Table", cell: (order: Order) => order.tableName ?? "—" },
   { label: "Items", cell: (order: Order) => order.itemQuantity },
   { label: "Total", cell: (order: Order) => formatSaleNpr(order.totalNpr) },
   { label: "Payment", cell: (order: Order) => order.paymentMethod ? paymentMethods[order.paymentMethod] : "—" },

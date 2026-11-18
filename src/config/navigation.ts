@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Coffee,
   CreditCard,
+  Grid2X2,
   FileBarChart,
   FileInput,
   Gauge,
@@ -51,7 +52,9 @@ const cafeAnalyticsItems: NavigationItem[] = [
 ];
 
 const cafeOperationsItems: NavigationItem[] = [
+  { title: "Tables", href: "/tables", icon: Grid2X2, permission: "tables:view" },
   { title: "POS", href: "/pos", icon: CreditCard, permission: "pos:use" },
+  { title: "Takeaway", href: "/takeaway", icon: ShoppingBag, permission: "pos:use" },
   { title: "Orders", href: "/orders", icon: ShoppingBag, permission: "orders:view" },
   { title: "Bills", href: "/bills", icon: ReceiptText, permission: "bills:view" },
   { title: "Customers", href: "/customers", icon: Users, permission: "customers:view" },

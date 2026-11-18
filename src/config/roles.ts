@@ -14,6 +14,8 @@ export type Permission =
   | "analytics:ambience:view"
   | "analytics:forecasting:view"
   | "pos:use"
+  | "tables:view"
+  | "tables:manage"
   | "orders:view"
   | "orders:create"
   | "orders:cancel"
@@ -92,9 +94,11 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "analytics:ambience:view",
       "analytics:forecasting:view",
       "pos:use",
+      "tables:view",
       "orders:view",
       "orders:create",
       "orders:cancel",
+      "tables:manage",
       "bills:view",
       "customers:view",
       "customers:create",
@@ -130,9 +134,11 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "analytics:ambience:view",
       "analytics:forecasting:view",
       "pos:use",
+      "tables:view",
       "orders:view",
       "orders:create",
       "orders:cancel",
+      "tables:manage",
       "bills:view",
       "customers:view",
       "customers:create",
@@ -157,6 +163,7 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
     dashboardScope: "cafe",
     permissions: [
       "pos:use",
+      "tables:view",
       "orders:view",
       "orders:create",
       "bills:view",

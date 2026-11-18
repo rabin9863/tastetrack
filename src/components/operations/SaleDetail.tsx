@@ -93,6 +93,7 @@ function Receipt({ bill, print }: { bill: Bill; print: boolean }) {
         <dl className="grid grid-cols-2 gap-3">
           <DetailValue label="Issued">{formatSalesDate(bill.issuedAt)}</DetailValue>
           <DetailValue label="Order">{bill.orderNumber}</DetailValue>
+          {bill.tableName && <DetailValue label="Table">{bill.tableName}</DetailValue>}
           {bill.customerName && <DetailValue label="Customer">{bill.customerName}</DetailValue>}
           <DetailValue label="Payment method">{paymentMethods[bill.paymentMethod]}</DetailValue>
           <DetailValue label="Issued by">{bill.staffName}</DetailValue>
@@ -109,11 +110,13 @@ function OrderDocument({ order, refresh }: { order: Order; refresh: () => void }
   const [cancelling, setCancelling] = useState(false);
   const paid = order.paymentStatus === "paid" || Boolean(order.billId);
   const canCancel = Boolean(user) && hasPermission(role, "orders:cancel")
-    && !paid && order.paymentStatus === "unpaid" && ["draft", "confirmed"].includes(order.status);
+    && !paid && order.paymentStatus === "unpaid" && ["open", "draft", "confirmed"].includes(order.status);
+  const openLink = order.status !== "open" ? null : order.tableId ? `/tables/${order.tableId}` : `/takeaway/${order.id}`;
   return (
     <>
       <PageHeader title={order.orderNumber} description={`${order.cafeName} · ${order.branchName}`} actions={<>
         <BackToList kind="orders" />
+        {openLink && hasPermission(role, "orders:create") && <Link className={buttonStyles()} href={openLink}>Resume order</Link>}
         {order.billId && <Link className={buttonStyles()} href={`/bills/${order.billId}`}>View bill</Link>}
         {canCancel && <Button onClick={() => setCancelling(true)} variant="outline">Cancel order</Button>}
       </>} />
@@ -123,6 +126,7 @@ function OrderDocument({ order, refresh }: { order: Order; refresh: () => void }
           <DetailValue label="Customer">{order.customerName ?? "Walk-in Customer"}</DetailValue>
           <DetailValue label="Staff">{order.staffName}</DetailValue>
           <DetailValue label="Order type">{orderTypes[order.orderType]}</DetailValue>
+          {order.tableName && <DetailValue label="Table">{order.tableName}</DetailValue>}
           <DetailValue label="Payment status"><span className="capitalize">{order.paymentStatus}</span></DetailValue>
           <DetailValue label="Payment method">{order.paymentMethod ? paymentMethods[order.paymentMethod] : "—"}</DetailValue>
           <DetailValue label="Created">{formatSalesDate(order.createdAt)}</DetailValue>
@@ -136,7 +140,9 @@ function OrderDocument({ order, refresh }: { order: Order; refresh: () => void }
         <div className="ml-auto max-w-md"><SaleTotals sale={order} /></div>
         {paid && hasPermission(role, "orders:cancel") && <p className="text-sm text-slate-600">Refund workflow not implemented.</p>}
       </section>
-      {cancelling && user && <OperationEditor title="Cancel unpaid order" description="Any stock deducted for this order will be restored."
+      {cancelling && user && <OperationEditor title="Cancel unpaid order" description={order.status === "open"
+        ? order.tableId ? "The table will become available for a new order." : "This order will leave the open takeaway list."
+        : "Any stock deducted for this order will be restored."}
         submitLabel="Cancel order" onClose={() => setCancelling(false)} onSuccess={refresh}
         onSave={async () => {
           try {

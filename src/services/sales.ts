@@ -46,7 +46,7 @@ export class SaleSubmissionError extends Error {
   }
 }
 
-async function postSale<T>(user: User, path: string, body: object): Promise<T> {
+export async function postSale<T>(user: User, path: string, body: object): Promise<T> {
   const token = await user.getIdToken().catch(() => {
     throw new SaleSubmissionError("Could not verify your sign-in. Try again or sign in again.", 401);
   });
@@ -55,10 +55,10 @@ async function postSale<T>(user: User, path: string, body: object): Promise<T> {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   }).catch(() => {
-    throw new SaleSubmissionError("The connection was interrupted. Retry the same checkout to confirm the payment record.");
+    throw new SaleSubmissionError("The connection was interrupted. Retry the same action to confirm the result.");
   });
   const data = await response.json().catch(() => {
-    throw new SaleSubmissionError("The transaction could not be confirmed. Retry the same checkout.");
+    throw new SaleSubmissionError("The change could not be confirmed. Retry the same action.");
   });
   if (!response.ok) throw new SaleSubmissionError(data.message ?? "The transaction could not be completed.", response.status);
   return data as T;

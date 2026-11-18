@@ -40,6 +40,8 @@ const routeAccessRules: RouteAccessRule[] = [
   { prefix: "/staff", permission: "staff:manage" },
   { prefix: "/expenses", permission: "expenses:view" },
   { prefix: "/inventory", permission: "inventory:view" },
+  { prefix: "/tables", permission: "tables:view" },
+  { prefix: "/takeaway", permission: "pos:use" },
   { prefix: "/pos", permission: "pos:use" },
   { prefix: "/orders", permission: "orders:view" },
   { prefix: "/bills", permission: "bills:view" },
