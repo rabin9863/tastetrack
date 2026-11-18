@@ -11,3 +11,13 @@ export const WORKSPACE_READ_LIMIT = 25;
 export function membershipId(cafeId: string, uid: string) {
   return `${cafeId}__${uid}`;
 }
+
+export const CATEGORIES_COLLECTION = "categories";
+export const MENU_ITEMS_COLLECTION = "menuItems";
+export const CUSTOMERS_COLLECTION = "customers";
+export const STAFF_PROFILES_COLLECTION = "staffProfiles";
+export const EXPENSES_COLLECTION = "expenses";
+export const INVENTORY_ITEMS_COLLECTION = "inventoryItems";
+export const BRANCH_INVENTORY_COLLECTION = "branchInventory";
+export const BRANCH_STOCK_COLLECTION = "items";
+export const INVENTORY_TRANSACTIONS_COLLECTION = "inventoryTransactions";

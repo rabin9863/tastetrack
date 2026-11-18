@@ -4,7 +4,7 @@
 
 1. Open the Firebase project used by the App Router checkout. Enable Email/Password in Authentication and create a Cloud Firestore database.
 2. Set `.env.local` using `.env.example`. Leave `NEXT_PUBLIC_FIREBASE_EMULATORS` disabled for a cloud project.
-3. Deploy only Firestore rules with `firebase deploy --only firestore:rules --project YOUR_PROJECT_ID`. The Firebase Console Rules editor can also publish the contents of `firestore.rules`.
+3. Deploy Firestore rules and indexes with `firebase deploy --only firestore:rules,firestore:indexes --project YOUR_PROJECT_ID`. Wait for indexes to finish building before testing operational filters.
 4. Create or register the initial administrator account and ensure the matching `users/{uid}` profile exists. In the Firebase Console, create `platformUsers/{uid}` with the corresponding `uid`, `role: "super_admin"`, and `status: "active"`.
 5. For cafe admins and staff, create the user profile and `cafeMemberships/{cafeId}__{uid}` with `userId`, `cafeId`, `role`, `status`, and `branchIds`. Assign actual branch document IDs to cafe staff and use an active cafe. For a customer, provision a matching `cafeCustomerRelationships` document containing `userId`, `cafeId`, `customerId`, and `status: "active"`.
 6. To test pending or blocked access, use a profile with no membership, an invited membership, a suspended membership, and a disabled profile. A missing profile can be completed from the account recovery screen.

@@ -18,7 +18,10 @@ export type Permission =
   | "orders:create"
   | "bills:view"
   | "customers:view"
+  | "customers:create"
+  | "customers:manage"
   | "menu:view"
+  | "menu:manage"
   | "inventory:view"
   | "expenses:view"
   | "staff:manage"
@@ -91,7 +94,10 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "orders:create",
       "bills:view",
       "customers:view",
+      "customers:create",
+      "customers:manage",
       "menu:view",
+      "menu:manage",
       "inventory:view",
       "expenses:view",
       "staff:manage",
@@ -125,7 +131,10 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "orders:create",
       "bills:view",
       "customers:view",
+      "customers:create",
+      "customers:manage",
       "menu:view",
+      "menu:manage",
       "inventory:view",
       "expenses:view",
       "staff:manage",
@@ -147,6 +156,7 @@ export const roleConfigs: Record<UserRole, RoleConfig> = {
       "orders:create",
       "bills:view",
       "customers:view",
+      "customers:create",
       "menu:view",
     ],
   },

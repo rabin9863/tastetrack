@@ -2,7 +2,7 @@
 
 **Write once, aggregate once, read small forever.**
 
-Firebase Authentication provides identity. Cloud Firestore is the app database for user profiles, platform roles, cafe memberships, customer relationships, cafes, branches, and subscriptions. The App Router checkout initializes the Firebase app, Auth, Firestore, and Storage. The older Pages Router checkout is a separate application with a separate Firebase project and Realtime Database.
+Firebase Authentication provides identity. Cloud Firestore is the app database for user profiles, platform roles, cafe memberships, customer relationships, cafes, branches, subscriptions, and cafe operations. The App Router checkout initializes the Firebase app, Auth, Firestore, and Storage. The older Pages Router checkout is a separate application with a separate Firebase project and Realtime Database.
 
 ## Access and data
 
@@ -23,10 +23,10 @@ Firebase Authentication provides identity. Cloud Firestore is the app database f
 | Platform directories | Newest first by `createdAt`, 15 records per page with one look-ahead record and a document cursor. The app joins only the related profiles, cafes, and subscriptions on that page |
 | Platform overview | Status and plan counts using Firestore aggregation, plus the five newest cafe records |
 
-The shipped queries use automatic single-field indexes and simple equality index merging. Keep indexes enabled on `userId`, `cafeId`, `status`, `role`, `planId`, and `createdAt` in the relevant collections. No composite index configuration is shipped. Check the index link returned by Firestore if the target project has custom index exemptions. Emulator verification does not cover cloud index configuration. [Firestore index documentation](https://firebase.google.com/docs/firestore/query-data/index-overview)
+The identity and platform queries use automatic single-field indexes and equality merging. Operational list indexes are declared in `firestore.indexes.json`, with query shapes, read budgets, and deployment steps in [Firestore operational architecture](FIRESTORE_ARCHITECTURE.md). Emulator verification does not cover cloud index configuration.
 
 The app uses one-time, server-backed reads for authorization and workspace data. Keep operational lists paginated, store analytics summaries as compact documents, and maintain monthly usage incrementally. The management counts only cover prototype operational metadata. Replace these with incremental snapshots when the scanned index ranges become large.
 
 ## Setup
 
-Enable Cloud Firestore and Email/Password sign-in in the intended Firebase project. Configure `.env.local` with that project's public app settings. Deploy the Firestore rules to the explicit project and provision the initial platform administrator using [AUTH_SETUP.md](AUTH_SETUP.md). The app's local emulator mode uses project `demo-tastetrack`.
+Enable Cloud Firestore and Email/Password sign-in in the intended Firebase project. Configure `.env.local` with that project's public app settings. Deploy Firestore rules and indexes to the explicit project and provision the initial platform administrator using [AUTH_SETUP.md](AUTH_SETUP.md). The app's local emulator mode uses project `demo-tastetrack`.

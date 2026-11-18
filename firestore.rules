@@ -179,5 +179,263 @@ service cloud.firestore {
           || request.resource.data.status in ["active", "suspended"])
         && request.resource.data.updatedAt == request.time;
     }
+
+    function coreMember(cafeId, roles) {
+      let platform = /databases/$(database)/documents/platformUsers/$(request.auth.uid);
+      return hasMembership(cafeId, roles) && canOpenCafe(cafeId)
+        && (!exists(platform) || get(platform).data.role != "super_admin" || get(platform).data.status != "active");
+    }
+    function coreReader(cafeId) {
+      return signedIn() && coreMember(cafeId, ["cafe_owner", "cafe_admin", "cafe_staff"]);
+    }
+    function coreManager(cafeId) {
+      return signedIn() && coreMember(cafeId, ["cafe_owner", "cafe_admin"]);
+    }
+    function boundedCoreList() {
+      return request.query.limit > 0 && request.query.limit <= 21;
+    }
+    function coreCreate(data) {
+      return data.cafeId is string && newTimestamps(data);
+    }
+    function coreUpdate(data, fields) {
+      return data.cafeId == resource.data.cafeId
+        && data.diff(resource.data).affectedKeys().hasOnly(fields.concat(["updatedAt"]))
+        && data.updatedAt == request.time;
+    }
+    function nonEmpty(value, maxLength) {
+      return value is string && value.size() <= maxLength && value.matches('(?s).*[^\\s].*');
+    }
+    function boundedNumber(value, max) {
+      return value is number && value >= 0 && value <= max;
+    }
+    function optionalNumber(data, key, max) {
+      let value = data.get(key, null);
+      return value == null || boundedNumber(value, max);
+    }
+    function validStatus(status) {
+      return status in ["active", "inactive"];
+    }
+    function validId(id) {
+      return id is string && id.matches('[^/]{1,128}');
+    }
+    function optionalPhone(data) {
+      let phone = data.get("phoneNumber", null);
+      return phone == null || (phone is string && phone.matches('[+]9779[0-9]{9}'));
+    }
+    function optionalMedia(data, key) {
+      let url = data.get(key, null);
+      return url == null || (url is string && url.size() <= 2048 && url.matches('https://[^\\s]+'));
+    }
+    function branchBelongs(cafeId, branchId) {
+      return validId(branchId)
+        && get(/databases/$(database)/documents/branches/$(branchId)).data.cafeId == cafeId;
+    }
+    function activeBranch(cafeId, branchId) {
+      return branchBelongs(cafeId, branchId)
+        && get(/databases/$(database)/documents/branches/$(branchId)).data.status == "active";
+    }
+
+    function validCategory(data) {
+      return data.keys().hasOnly(["cafeId", "name", "description", "sortOrder", "status", "createdAt", "updatedAt"])
+        && nonEmpty(data.name, 100) && optionalText(data, "description", 500)
+        && data.sortOrder is int && boundedNumber(data.sortOrder, 9999) && validStatus(data.status);
+    }
+    match /categories/{id} {
+      allow get: if coreReader(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreReader(resource.data.cafeId);
+      allow create: if coreManager(request.resource.data.cafeId)
+        && coreCreate(request.resource.data) && validCategory(request.resource.data);
+      allow update: if coreManager(resource.data.cafeId)
+        && coreUpdate(request.resource.data, ["name", "description", "sortOrder", "status"])
+        && validCategory(request.resource.data);
+    }
+
+    function validMenuItem(data) {
+      let category = data.categoryId;
+      return data.keys().hasOnly([
+          "cafeId", "categoryId", "name", "description", "sellingPriceNpr", "estimatedCostNpr",
+          "sku", "status", "imageUrl", "trackInventory", "createdAt", "updatedAt"
+        ])
+        && validId(category)
+        && get(/databases/$(database)/documents/categories/$(category)).data.cafeId == data.cafeId
+        && nonEmpty(data.name, 100) && optionalText(data, "description", 500)
+        && boundedNumber(data.sellingPriceNpr, 1000000000) && optionalNumber(data, "estimatedCostNpr", 1000000000)
+        && optionalText(data, "sku", 60) && optionalMedia(data, "imageUrl")
+        && data.status in ["active", "inactive", "out_of_stock"] && data.trackInventory is bool;
+    }
+    match /menuItems/{id} {
+      allow get: if coreReader(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreReader(resource.data.cafeId);
+      allow create: if coreManager(request.resource.data.cafeId)
+        && coreCreate(request.resource.data) && validMenuItem(request.resource.data);
+      allow update: if coreManager(resource.data.cafeId)
+        && coreUpdate(request.resource.data, [
+          "categoryId", "name", "description", "sellingPriceNpr", "estimatedCostNpr",
+          "sku", "status", "imageUrl", "trackInventory"
+        ]) && validMenuItem(request.resource.data);
+    }
+
+    function validCustomer(data) {
+      return data.keys().hasOnly([
+          "cafeId", "userId", "name", "phoneNumber", "email", "notes", "status", "firstVisitAt", "lastVisitAt",
+          "totalVisits", "totalOrders", "totalSpentNpr", "averageOrderValueNpr", "loyaltyPoints", "createdAt", "updatedAt"
+        ])
+        && nonEmpty(data.name, 100) && optionalPhone(data) && optionalText(data, "email", 254)
+        && optionalText(data, "notes", 1000) && validStatus(data.status);
+    }
+    function emptyCustomerSummary(data) {
+      return data.get("userId", null) == null && data.get("firstVisitAt", null) == null
+        && data.get("lastVisitAt", null) == null && data.status == "active"
+        && data.totalVisits == 0 && data.totalOrders == 0 && data.totalSpentNpr == 0
+        && data.averageOrderValueNpr == 0 && data.loyaltyPoints == 0;
+    }
+    match /customers/{id} {
+      allow get: if coreReader(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreReader(resource.data.cafeId);
+      allow create: if coreReader(request.resource.data.cafeId) && coreCreate(request.resource.data)
+        && validCustomer(request.resource.data) && emptyCustomerSummary(request.resource.data);
+      allow update: if coreManager(resource.data.cafeId)
+        && coreUpdate(request.resource.data, ["name", "phoneNumber", "email", "notes", "status"])
+        && validCustomer(request.resource.data);
+    }
+
+    function validStaffBranches(data) {
+      let ids = data.branchIds;
+      let primary = data.get("defaultBranchId", null);
+      return ids is list && ids.size() <= 4 && ids.toSet().size() == ids.size()
+        && (primary == null || primary in ids)
+        && (ids.size() < 1 || branchBelongs(data.cafeId, ids[0]))
+        && (ids.size() < 2 || branchBelongs(data.cafeId, ids[1]))
+        && (ids.size() < 3 || branchBelongs(data.cafeId, ids[2]))
+        && (ids.size() < 4 || branchBelongs(data.cafeId, ids[3]));
+    }
+    function validStaffLink(cafeId, uid) {
+      let id = cafeId + "__" + uid;
+      let link = get(/databases/$(database)/documents/cafeMemberships/$(id)).data;
+      return link.cafeId == cafeId && link.userId == uid
+        && link.role in ["cafe_owner", "cafe_admin", "cafe_staff"];
+    }
+    function validStaff(data, checkBranches, checkLink) {
+      let uid = data.get("userId", null);
+      let joinedAt = data.get("joinedAt", null);
+      return data.keys().hasOnly([
+          "cafeId", "userId", "displayName", "phoneNumber", "email", "jobTitle", "employmentStatus",
+          "defaultBranchId", "branchIds", "joinedAt", "avatarUrl", "createdAt", "updatedAt"
+        ])
+        && nonEmpty(data.displayName, 100) && optionalPhone(data) && optionalText(data, "email", 254)
+        && optionalText(data, "jobTitle", 100) && validStatus(data.employmentStatus)
+        && (joinedAt == null || joinedAt is timestamp) && optionalMedia(data, "avatarUrl")
+        && (!checkBranches || validStaffBranches(data))
+        && (!checkLink || uid == null || (validId(uid) && validStaffLink(data.cafeId, uid)));
+    }
+    match /staffProfiles/{id} {
+      allow get: if coreManager(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow create: if coreManager(request.resource.data.cafeId)
+        && coreCreate(request.resource.data) && validStaff(request.resource.data, true, true);
+      allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
+          "userId", "displayName", "phoneNumber", "email", "jobTitle", "employmentStatus",
+          "defaultBranchId", "branchIds", "joinedAt", "avatarUrl"
+        ]) && validStaff(
+          request.resource.data,
+          request.resource.data.diff(resource.data).affectedKeys().hasAny(["defaultBranchId", "branchIds"]),
+          request.resource.data.diff(resource.data).affectedKeys().hasAny(["userId"])
+        );
+    }
+
+    function validExpense(data) {
+      let branch = data.get("branchId", null);
+      return data.keys().hasOnly([
+          "cafeId", "branchId", "category", "description", "amountNpr", "expenseDate",
+          "paymentMethod", "notes", "createdByUserId", "updatedByUserId", "createdAt", "updatedAt"
+        ])
+        && (branch == null || branchBelongs(data.cafeId, branch))
+        && data.category in ["ingredients", "salary", "rent", "utilities", "marketing", "packaging", "transport", "maintenance", "other"]
+        && nonEmpty(data.description, 250) && boundedNumber(data.amountNpr, 1000000000) && data.amountNpr > 0
+        && data.expenseDate is timestamp && optionalText(data, "paymentMethod", 60)
+        && optionalText(data, "notes", 1000) && data.updatedByUserId == request.auth.uid;
+    }
+    match /expenses/{id} {
+      allow get: if coreManager(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow create: if coreManager(request.resource.data.cafeId) && coreCreate(request.resource.data)
+        && validExpense(request.resource.data) && request.resource.data.createdByUserId == request.auth.uid;
+      allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
+          "branchId", "category", "description", "amountNpr", "expenseDate", "paymentMethod", "notes", "updatedByUserId"
+        ]) && validExpense(request.resource.data);
+    }
+
+    function validInventoryItem(data) {
+      return data.keys().hasOnly([
+          "cafeId", "name", "sku", "unit", "reorderLevel", "estimatedUnitCostNpr", "status", "createdAt", "updatedAt"
+        ])
+        && nonEmpty(data.name, 100) && optionalText(data, "sku", 60)
+        && data.unit in ["kg", "g", "l", "ml", "piece", "pack", "other"]
+        && optionalNumber(data, "reorderLevel", 1000000) && optionalNumber(data, "estimatedUnitCostNpr", 1000000000)
+        && validStatus(data.status);
+    }
+    match /inventoryItems/{id} {
+      allow get: if coreManager(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow create: if coreManager(request.resource.data.cafeId)
+        && coreCreate(request.resource.data) && validInventoryItem(request.resource.data);
+      allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
+          "name", "sku", "reorderLevel", "estimatedUnitCostNpr", "status"
+        ]) && validInventoryItem(request.resource.data);
+    }
+
+    function movementPath(id) {
+      return /databases/$(database)/documents/inventoryTransactions/$(id);
+    }
+    function stockPath(cafeId, branchId, itemId) {
+      return /databases/$(database)/documents/cafes/$(cafeId)/branchInventory/$(branchId)/items/$(itemId);
+    }
+    function movementBalance(movement, previous) {
+      return movement.type == "adjustment" ? movement.quantityMilli
+        : movement.type == "purchase" ? previous + movement.quantityMilli
+        : previous - movement.quantityMilli;
+    }
+    function validStockWrite(cafeId, branchId, itemId) {
+      let data = request.resource.data;
+      let path = movementPath(data.lastTransactionId);
+      let movement = getAfter(path).data;
+      let previous = resource == null ? 0 : resource.data.currentQuantityMilli;
+      return data.keys().hasOnly(["cafeId", "branchId", "inventoryItemId", "currentQuantityMilli", "lastTransactionId", "updatedAt"])
+        && data.cafeId == cafeId && data.branchId == branchId && data.inventoryItemId == itemId
+        && validId(data.lastTransactionId) && data.updatedAt == request.time
+        && data.currentQuantityMilli is int && boundedNumber(data.currentQuantityMilli, 1000000000)
+        && !exists(path) && movement.createdAt == request.time
+        && movement.cafeId == cafeId && movement.branchId == branchId && movement.inventoryItemId == itemId
+        && data.currentQuantityMilli == movementBalance(movement, previous);
+    }
+    match /cafes/{cafeId}/branchInventory/{branchId}/items/{itemId} {
+      allow get: if coreManager(cafeId) && branchBelongs(cafeId, branchId);
+      allow list: if boundedCoreList() && coreManager(cafeId) && branchBelongs(cafeId, branchId);
+      allow create, update: if coreManager(cafeId) && validStockWrite(cafeId, branchId, itemId);
+    }
+
+    function validMovement(id, data) {
+      let stock = getAfter(stockPath(data.cafeId, data.branchId, data.inventoryItemId)).data;
+      let itemId = data.inventoryItemId;
+      let item = getAfter(/databases/$(database)/documents/inventoryItems/$(itemId)).data;
+      return data.keys().hasOnly([
+          "cafeId", "branchId", "inventoryItemId", "type", "quantityMilli", "unitCostNpr",
+          "reason", "createdByUserId", "occurredAt", "createdAt"
+        ])
+        && validId(itemId) && activeBranch(data.cafeId, data.branchId)
+        && item.cafeId == data.cafeId && item.status == "active"
+        && data.type in ["purchase", "usage", "waste", "adjustment"]
+        && data.quantityMilli is int && boundedNumber(data.quantityMilli, 1000000000)
+        && (data.type == "adjustment" ? nonEmpty(data.reason, 500)
+          : (data.quantityMilli > 0 && optionalText(data, "reason", 500)))
+        && optionalNumber(data, "unitCostNpr", 1000000000)
+        && data.createdByUserId == request.auth.uid && data.occurredAt == request.time && data.createdAt == request.time
+        && stock.lastTransactionId == id && stock.updatedAt == request.time;
+    }
+    match /inventoryTransactions/{id} {
+      allow get: if coreManager(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow create: if coreManager(request.resource.data.cafeId) && validMovement(id, request.resource.data);
+    }
   }
 }

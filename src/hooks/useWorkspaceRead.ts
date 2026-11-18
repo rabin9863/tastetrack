@@ -13,7 +13,7 @@ export function useWorkspaceRead<T>(read: () => Promise<T>) {
 
   useEffect(() => {
     let current = true;
-    void read().then((data) => {
+    void Promise.resolve().then(read).then((data) => {
       if (current) setResult({ read, attempt, state: { status: "ready", data } });
     }).catch((error: unknown) => {
       if (process.env.NODE_ENV === "development") console.warn("TasteTrack workspace read", error);

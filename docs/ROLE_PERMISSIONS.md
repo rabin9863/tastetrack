@@ -1,11 +1,13 @@
-# Role Permissions
+# Role permissions
 
-| Role | Scope | Intended Permissions |
-| --- | --- | --- |
-| Super Admin | Platform | Manage cafes, subscription plans, subscriptions, data imports, users, and platform settings. |
-| Cafe Owner | Cafe tenant | Access all cafe analytics, operations, branches, staff, reports, subscriptions, and cafe settings. |
-| Cafe Admin | Cafe tenant | Access most analytics and operational modules, manage day-to-day cafe data, staff, inventory, and reports. |
-| Cafe Staff | Assigned cafe or branch | Access front-of-house workflows such as POS, orders, bills, customers, and menu views. |
-| Customer | Own account | Access personal dashboard, orders, bills, spending, rewards, and profile. |
+| Role | Operational capabilities |
+| --- | --- |
+| Cafe owner | Manage categories, menu items, customers, staff records, expenses, and inventory for their cafe. |
+| Cafe admin | Manage the same operational records within the assigned cafe. |
+| Cafe staff | Read cafe categories, menu items, and customers. Create customer records for front-of-house work. |
+| Customer | Access the personal customer area through their relationship. Internal cafe operations are outside this role. |
+| Super Admin | Access platform and subscription management. Internal operational records are outside this role, even when a cafe membership also exists. |
 
-Route-level permission checks are implemented in `src/config/roles.ts`, `src/config/routeAccess.ts`, and the protected dashboard layouts. Firebase rules are currently conservative and focus on identity, membership, relationship, and platform-role documents. Future backend workflows should add server-side validation around operational writes.
+The app uses `src/config/roles.ts` and route guards for navigation and actions. Existing subscription feature gates still control the corresponding UI, including the inventory module. Firestore rules enforce tenant membership, role, cafe status, document boundaries, and write invariants independently of the UI. The current rules grant the cafe owner manager permissions in their own pending cafe and block members once the cafe is suspended or rejected.
+
+An employment record can link to a pre-existing membership. Creating, deactivating, or editing a staff profile has no effect on login authorization. The Firebase Console remains the provisioning path for employee memberships. Customers with an operational record can still be walk-ins with no Auth account.

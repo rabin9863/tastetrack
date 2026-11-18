@@ -1,0 +1,34 @@
+# Firestore operational architecture
+
+**Write once, aggregate once, read small forever.**
+
+## Operational reads
+
+Every top-level operational list filters by exact `cafeId`. The app uses one-time server reads with 20 displayed rows and one look-ahead document. Previous and next controls use document snapshots with `startAfter`. Scoped point lookups use the cafe ID and document ID with a limit of one. Rules enforce a maximum query limit of 21 for the operational collections. The stock balance query scopes to a café and branch through its parent path.
+
+| List | Filters and order |
+| --- | --- |
+| Categories | Cafe ID, sort order ascending |
+| Menu items | Cafe ID, optional category and item status, most recently created first |
+| Customers | Cafe ID and optional status, most recently created first. Exact mobile lookup uses the normalized number, cafe ID, and optional status |
+| Staff profiles | Cafe ID and optional branch assignment using `array-contains`, most recently created first |
+| Expenses | Cafe ID and optional branch, category, and date boundaries, most recent expense date first. Dates and inclusive through-date ranges use Nepal time |
+| Inventory definitions | Cafe ID and optional status, most recently created first |
+| Branch balances | Cafe and branch path, matching document IDs from the loaded item page |
+| Inventory movements | Cafe ID, branch ID, and inventory item ID, most recent movement first |
+
+The menu joins category names by the unique category IDs on the loaded page. Staff joins membership roles only for linked UIDs on the loaded page. These reads are cafe-scoped with bounded results. The table name and SKU searches filter the page already loaded in memory. Phone lookup is a server-side exact match. Full-text search and cross-page name search would need a dedicated index or search service.
+
+## Deploying the rules and indexes
+
+Confirm the target project in your Firebase CLI settings. Run `firebase deploy --only firestore:rules,firestore:indexes --project YOUR_PROJECT_ID` and wait for the composite indexes to finish building. Use [AUTH_SETUP.md](AUTH_SETUP.md) to provision active profiles and memberships for the roles you are verifying.
+
+The repository ships collection-scoped composite indexes for the ordered queries in the table, including the supported combinations of optional menu and expense filters. ID lookup, secondary joins, and exact phone lookup use automatic single-field indexes and equality index merging. The emulator verifies rules and query behavior. It does not verify that production composite indexes have been deployed. [Firestore index types](https://firebase.google.com/docs/firestore/query-data/index-overview)
+
+## Rules and maintenance
+
+Operational reads and writes are scoped to active cafe memberships. Staff can read menu and customer records and create customers. Owner and admin manage operational records in their cafe. Customer and Super Admin accounts have separate scopes. The rules preserve tenant IDs, record creation timestamps, and protected summary fields. Staff and customer records hold operational metadata without granting authorization. Expenses record the authenticated actor, and stock balances can change only with a matching ledger movement.
+
+Use the existing Auth and Firestore emulators against `demo-tastetrack` to try the forms or inspect sample record shapes in [CORE_DOMAIN_MODEL.md](CORE_DOMAIN_MODEL.md). Demo pages use the existing separate mock data. Production collections are populated through authenticated operations.
+
+Future order and import processing should update summary and branch stock documents after validated source events. Business analytics must query those maintained summaries rather than rescan operational lists or historical ledgers.
