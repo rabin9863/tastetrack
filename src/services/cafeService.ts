@@ -10,6 +10,7 @@ import {
 import { db } from "@/lib/firebase/config";
 import { readDocument } from "@/services/userService";
 import type { Branch, Cafe, CafeMembership, FirestoreDate, Subscription } from "@/types";
+import { CoreValidationError, optionalEmail, optionalPhone, optionalText, requiredText } from "@/utils/coreValidation";
 
 export const DEFAULT_BRANCH_NAME = "Main Branch";
 
@@ -26,9 +27,26 @@ export interface CafeDraft {
   planId: PlanId;
 }
 
+export function cafeOnboardingName(value: string, label: string) {
+  const name = requiredText(value, label, 100);
+  if (name.length < 2) throw new CoreValidationError(`Enter at least two characters for ${label}.`);
+  return name;
+}
+
 export async function onboardCafe(uid: string, draft: CafeDraft) {
   const plan = getPlan(draft.planId);
-  if (!plan?.isPublic || plan.status !== "active") throw new Error("Plan unavailable");
+  if (!plan?.isPublic || plan.status !== "active") throw new CoreValidationError("Choose an available plan.");
+  const name = cafeOnboardingName(draft.name, "the cafe name");
+  const branchName = cafeOnboardingName(draft.primaryBranchName, "the primary branch name");
+  const phone = optionalPhone(draft.phone);
+  const email = optionalEmail(draft.email);
+  const location = {
+    address: optionalText(draft.address, "an address", 250),
+    province: optionalText(draft.province, "a province", 60),
+    district: optionalText(draft.district, "a district", 100),
+  };
+  const municipality = optionalText(draft.municipality, "a municipality", 100);
+  const businessType = optionalText(draft.businessType, "a business type", 60);
 
   const cafe = doc(db, CAFES_COLLECTION, uid);
   await runTransaction(db, async (transaction) => {
@@ -39,20 +57,13 @@ export async function onboardCafe(uid: string, draft: CafeDraft) {
     }
 
     const timestamps = { createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
-    const location = {
-      address: draft.address.trim() || null,
-      province: draft.province || null,
-      district: draft.district.trim() || null,
-    };
-    const phone = draft.phone.trim() || null;
     transaction.set(cafe, {
-      name: draft.name.trim(), ownerUserId: uid, status: "pending",
-      phone, email: draft.email.trim() || null, ...location,
-      municipality: draft.municipality.trim() || null,
-      businessType: draft.businessType || null, ...timestamps,
+      name, ownerUserId: uid, status: "pending",
+      phone, email, ...location,
+      municipality, businessType, ...timestamps,
     });
     transaction.set(doc(db, BRANCHES_COLLECTION, uid), {
-      cafeId: uid, name: draft.primaryBranchName.trim() || DEFAULT_BRANCH_NAME,
+      cafeId: uid, name: branchName,
       phone, ...location, status: "active", isPrimary: true, ...timestamps,
     });
     transaction.set(doc(db, CAFE_MEMBERSHIPS_COLLECTION, membershipId(uid, uid)), {

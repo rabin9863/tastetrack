@@ -9,7 +9,7 @@ export function TextField({ label, wide, ...props }: InputHTMLAttributes<HTMLInp
   return (
     <label className={`${fieldStyle} ${wide ? "sm:col-span-2" : ""}`}>
       <span>{label}</span>
-      <Input {...props} />
+      <Input pattern={props.required && (!props.type || props.type === "text") ? ".*\\S.*" : undefined} {...props} />
     </label>
   );
 }

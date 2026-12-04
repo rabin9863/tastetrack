@@ -33,9 +33,13 @@ export interface Customer extends CafeRecord {
   userId?: string | null;
   name: string;
   phoneNumber?: string | null;
+  normalizedPhone?: string | null;
   email?: string | null;
   notes?: string | null;
-  status: RecordStatus;
+  status: RecordStatus | "merged";
+  mergedIntoCustomerId?: string;
+  mergedCustomerIds?: string[];
+  mergedAt?: FirestoreDate;
   firstVisitAt?: FirestoreDate;
   lastVisitAt?: FirestoreDate;
   totalVisits: number;
@@ -119,6 +123,7 @@ export interface InventoryTransaction {
   type: MovementType;
   quantityMilli: number;
   quantityDeltaMilli?: number;
+  analyticsOnly?: boolean;
   movementOrigin?: "checkout" | "cancellation";
   unitCostNpr?: number | null;
   reason?: string | null;

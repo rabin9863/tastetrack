@@ -100,7 +100,8 @@ function Floor({ cafeId, branchId, branchName }: { cafeId: string; branchId: str
       <PageControls page={floor.page} previous={floor.previous} next={floor.next} />
     </>}
     {editor && user && canManage && <OperationEditor title={title}
-      description={!editFields && current ? current.name : undefined} onClose={() => setEditor(null)}
+      description={editor.action === "disable" ? `${current?.name} will be unavailable for new orders.` : !editFields ? current?.name : undefined}
+      destructive={editor.action === "disable"} onClose={() => setEditor(null)}
       submitLabel={editor.action === "edit" ? "Save changes" : title} onSuccess={() => floor.refresh(editor.action === "create")}
       onSave={async (form) => {
         const id = current?.id ?? tableId.current;

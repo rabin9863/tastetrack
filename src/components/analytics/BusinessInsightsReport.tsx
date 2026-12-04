@@ -1,18 +1,22 @@
 "use client";
 
-import { Clock3, Coffee, ReceiptText, ShoppingBag, Trash2 } from "lucide-react";
+import { Clock3, Coffee, ReceiptText, ShoppingBag, Trash2, Users } from "lucide-react";
 import { useCallback } from "react";
 import { ReportControls } from "@/components/analytics/ReportControls";
 import { AnalyticsErrorState, AnalyticsLoading, NoAnalyticsBranch } from "@/components/analytics/ReportPresentation";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useAdvancedAnalytics } from "@/hooks/useAdvancedAnalytics";
 import { useAnalyticsBranch, useAnalyticsDates } from "@/hooks/useAnalyticsFilters";
 import { useWorkspaceRead } from "@/hooks/useWorkspaceRead";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { canReadAnalytics, listAnalytics } from "@/services/analytics";
 import { readDailySales, readHourlySales, readInventoryRanking, readProfitPeriod } from "@/services/analyticsReports";
+import { postSale } from "@/services/sales";
+import type { MenuEngineeringReport, RfmReport } from "@/utils/advancedAnalytics";
+import { costCoverage } from "@/utils/menuCost";
 import { comparisonText, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, sumSales } from "@/utils/analyticsView";
 
 export function BusinessInsightsReport() {
@@ -21,6 +25,7 @@ export function BusinessInsightsReport() {
   const { scope } = branch;
   const { range, previous } = dates;
   const { role } = useAuth();
+  const { user, menu, rfm } = useAdvancedAnalytics();
   const workspace = useCafeWorkspace();
   const plan = workspace?.plan ?? null;
   const active = workspace?.hasEntitlements ?? false;
@@ -35,16 +40,18 @@ export function BusinessInsightsReport() {
     const responses = await Promise.allSettled([
       latestDay ? readHourlySales(scope, latestDay) : Promise.resolve([]),
       scope.branchId && productAccess ? listAnalytics("products", scope, null, { pageSize: 1 }).then(({ rows }) => rows) : Promise.resolve([]),
-      previous && profitAccess ? Promise.all([readProfitPeriod(scope, range), readProfitPeriod(scope, previous)]) : Promise.resolve(null),
+      profitAccess ? Promise.all([readProfitPeriod(scope, range), previous ? readProfitPeriod(scope, previous) : []]) : Promise.resolve(null),
       scope.branchId && inventoryAccess ? readInventoryRanking(scope, null, true, 1).then(({ rows }) => rows) : Promise.resolve([]),
+      scope.branchId && menu && user ? postSale<MenuEngineeringReport>(user, "/api/analytics/advanced", { ...scope, ...range, kind: "menu" }) : Promise.resolve(null),
+      scope.branchId && rfm && user ? postSale<RfmReport>(user, "/api/analytics/advanced", { ...scope, kind: "rfm" }) : Promise.resolve(null),
     ]);
     return { totals, latestDay, responses };
-  }, [inventoryAccess, previous, productAccess, profitAccess, range, scope]);
+  }, [inventoryAccess, menu, previous, productAccess, profitAccess, range, rfm, scope, user]);
   const state = useWorkspaceRead(read);
   const info = state.data;
   const cards: { label: string; headline: string; detail: string; icon: typeof Coffee }[] = [];
   if (info) {
-    const [hours, products, expenses, waste] = info.responses;
+    const [hours, products, profit, waste, engineering, segmentation] = info.responses;
     if (info.totals.netSalesPaisa > 0) {
       const percent = integerLabel.format(100 * info.totals.takeawaySalesPaisa / info.totals.netSalesPaisa);
       cards.push({ label: "Order mix", headline: `Takeaway generated ${percent}% of net sales.`,
@@ -62,13 +69,32 @@ export function BusinessInsightsReport() {
       label: "Product ranking", headline: `${bestProduct.nameSnapshot} leads recorded lifetime unit sales.`,
       detail: `${integerLabel.format(bestProduct.unitsSold)} units · ${branch.label}`, icon: Coffee,
     });
-    if (expenses.status === "fulfilled" && expenses.value && previous) {
-      const [now, before] = expenses.value.map((rows) => rows.reduce((sum, row) => sum + row.totalExpensePaisa, 0));
+    if (profit.status === "fulfilled" && profit.value && profit.value[0].length) {
+      const unknown = profit.value[0].reduce((sum, row) => sum + row.unknownCostUnits, 0);
+      const coverage = costCoverage(info.totals.itemQuantity, unknown);
+      if (coverage != null && coverage < 100) cards.push({
+        label: "Cost coverage", headline: `${coverage.toFixed(1)}% of sold units have recorded costs.`,
+        detail: `${integerLabel.format(unknown)} units are missing costs · ${formatAnalyticsRange(range)}`, icon: ReceiptText,
+      });
+    }
+    if (profit.status === "fulfilled" && profit.value && previous) {
+      const [now, before] = profit.value.map((rows) => rows.reduce((sum, row) => sum + row.totalExpensePaisa, 0));
       if (before > 0 && now !== before) cards.push({
         label: "Recorded expenses", headline: `Recorded expenses ${now > before ? "increased" : "decreased"} ${comparisonText(now, before).replace(/^[-+]/, "")}.`,
         detail: `${formatPaisa(now)} vs ${formatPaisa(before)} · ${formatAnalyticsRange(previous)} comparison`, icon: ReceiptText,
       });
     }
+    const star = engineering.status === "fulfilled" ? engineering.value?.rows.find(({ quadrant }) => quadrant === "Star") : null;
+    if (star) cards.push({
+      label: "Menu engineering", headline: `${star.name} is classified as a Star.`,
+      detail: `${integerLabel.format(star.units)} units · ${formatPaisa(Math.round(star.marginPaisa!))} contribution margin per unit · ${formatAnalyticsRange(range)}`, icon: Coffee,
+    });
+    const highValueAtRisk = segmentation.status === "fulfilled" ? segmentation.value?.rows.filter(({ segment, m }) => segment === "At Risk" && m >= 4).length : 0;
+    if (highValueAtRisk) cards.push({
+      label: "Customer retention",
+      headline: highValueAtRisk === 1 ? "1 high-value customer is currently At Risk." : `${highValueAtRisk} high-value customers are currently At Risk.`,
+      detail: `Monetary score of 4 or 5 · Lifetime visits in ${branch.label}`, icon: Users,
+    });
     const mostWaste = waste.status === "fulfilled" ? waste.value[0] : null;
     if (mostWaste && mostWaste.wasteCostPaisa > 0) cards.push({
       label: "Priced waste", headline: `${mostWaste.name} has the highest recorded waste cost.`,

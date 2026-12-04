@@ -1,25 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Building2 } from "lucide-react";
 import { AuthLoadingState } from "@/components/auth/AuthLoadingState";
+import { AuthField } from "@/components/auth/AuthField";
 import { AccountState } from "@/components/auth/AccountState";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import { getRoleConfig } from "@/config/roles";
 import { useAuth } from "@/providers/AuthProvider";
-import { ensureUserProfile, getFriendlyAuthError, registerWithEmail } from "@/services/authService";
-import { normalizeNepalPhoneNumber } from "@/utils/phone";
+import { duplicateAccountMessage, ensureUserProfile, getFriendlyAuthError, registerWithEmail } from "@/services/authService";
+import { accountEmail, accountName, passwordRequirements, registrationPassword } from "@/utils/authValidation";
+import { CoreValidationError, optionalPhone } from "@/utils/coreValidation";
 
 export default function RegisterPage() {
   const router = useRouter();
   const { user, role, accessStatus, isLoading, refreshProfile } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     if (isLoading || isSubmitting || !user) return;
@@ -29,26 +32,48 @@ export default function RegisterPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const name = String(form.get("name") ?? "").trim();
-    const phone = String(form.get("phone") ?? "").trim();
-    const normalized = phone ? normalizeNepalPhoneNumber(phone) : null;
-    if (name.length < 2 || (normalized && !normalized.isValid)) {
-      setError(name.length < 2 ? "Enter your name." : normalized?.error ?? "Enter a valid phone number.");
+    if (submitting.current) return;
+    const element = event.currentTarget;
+    const form = new FormData(element);
+    const errors: Record<string, string> = {};
+    function read<T>(field: string, validate: (value: string) => T) {
+      try {
+        return validate(String(form.get(field) ?? ""));
+      } catch (error) {
+        errors[field] = getFriendlyAuthError(error);
+      }
+    }
+    const name = read("name", accountName);
+    const email = user ? undefined : read("email", accountEmail);
+    const password = user ? undefined : read("password", registrationPassword);
+    if (!user) read("confirmation", (value) => {
+      if (!value) throw new CoreValidationError("Confirm your password.");
+      if (value !== form.get("password")) throw new CoreValidationError("Passwords must match.");
+    });
+    const phone = read("phone", optionalPhone);
+    setError(null);
+    setFieldErrors(errors);
+    const firstError = Object.keys(errors)[0];
+    if (firstError || !name) {
+      (element.elements.namedItem(firstError) as HTMLInputElement | null)?.focus();
       return;
     }
-    setError(null);
+    submitting.current = true;
     setIsSubmitting(true);
 
     try {
-      const account = user ?? (await registerWithEmail(
-        String(form.get("email")), String(form.get("password")),
-      )).user;
-      await ensureUserProfile(account, name, normalized?.normalized ?? null);
+      const account = user ?? (await registerWithEmail(email!, password!)).user;
+      await ensureUserProfile(account, name, phone ?? null);
       await refreshProfile();
     } catch (error) {
-      setError(getFriendlyAuthError(error));
+      const message = getFriendlyAuthError(error, "We could not complete your registration. Please try again.");
+      setError(message);
+      for (const field of ["password", "confirmation"]) {
+        const input = element.elements.namedItem(field) as HTMLInputElement | null;
+        if (input) input.value = "";
+      }
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   }
@@ -75,24 +100,24 @@ export default function RegisterPage() {
             <CardDescription>{user?.email ?? "Use an email address you can access."}</CardDescription>
           </CardHeader>
           <CardContent>
-            <form className="space-y-4" onSubmit={submit}>
-              <label className="block space-y-1.5 text-sm font-medium">Full name
-                <Input name="name" autoComplete="name" required minLength={2} maxLength={100} />
-              </label>
+            <form className="space-y-4" onSubmit={submit} noValidate aria-busy={isSubmitting}>
+              <fieldset className="min-w-0 space-y-4" disabled={isSubmitting}>
+              <AuthField label="Full name" name="name" autoComplete="name" required maxLength={100} error={fieldErrors.name} />
               {!user && (
                 <>
-                  <label className="block space-y-1.5 text-sm font-medium">Email
-                    <Input name="email" type="email" autoComplete="email" required maxLength={254} />
-                  </label>
-                  <label className="block space-y-1.5 text-sm font-medium">Password
-                    <Input name="password" type="password" autoComplete="new-password" required minLength={6} />
-                  </label>
+                  <AuthField label="Email" name="email" type="email" autoComplete="email" required maxLength={254} error={fieldErrors.email} />
+                  <AuthField label="Password" name="password" type="password" autoComplete="new-password" required
+                    hint={passwordRequirements} error={fieldErrors.password} />
+                  <AuthField label="Confirm password" name="confirmation" type="password" autoComplete="new-password" required
+                    error={fieldErrors.confirmation} />
                 </>
               )}
-              <label className="block space-y-1.5 text-sm font-medium">Mobile number (optional)
-                <Input name="phone" type="tel" autoComplete="tel" placeholder="+977 98XXXXXXXX" />
-              </label>
-              {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+              <AuthField label="Mobile number (optional)" name="phone" type="tel" autoComplete="tel" placeholder="+977 98XXXXXXXX" error={fieldErrors.phone} />
+              </fieldset>
+              {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                <p>{error}</p>
+                {error === duplicateAccountMessage && <Link href="/login" className="font-semibold underline">Sign in</Link>}
+              </div>}
               <Button type="submit" className="w-full" disabled={isSubmitting}>{isSubmitting ? "Saving account…" : "Continue"}</Button>
             </form>
             {!user && <p className="mt-4 text-center text-sm text-slate-600">Already registered? <Link href="/login" className="font-semibold text-red-700">Sign in</Link></p>}

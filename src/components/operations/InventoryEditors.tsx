@@ -84,7 +84,7 @@ export function InventoryHistory({ cafeId, branch, item, onClose }: {
           emptyTitle="No movements recorded" emptyDescription="Recorded purchases, usage, waste, and adjustments will appear here."
           columns={[
             { label: "Movement", cell: (row) => <span className="capitalize">{row.type}</span> },
-            { label: "Quantity", cell: (row) => `${row.type === "adjustment" ? "Set to " : row.type === "purchase" ? "+" : "−"}${formatStock(row.quantityMilli)} ${item.unit}` },
+            { label: "Quantity", cell: (row) => `${row.type === "adjustment" ? row.analyticsOnly ? (row.quantityDeltaMilli ?? 0) < 0 ? "−" : "+" : "Set to " : row.type === "purchase" ? "+" : "−"}${formatStock(row.quantityMilli)} ${item.unit}` },
             { label: "Date", cell: (row) => formatDate(row.occurredAt) },
             { label: "Unit cost", cell: (row) => formatNpr(row.unitCostNpr) },
             { label: "Reason", cell: (row) => <span className="block max-w-56 truncate" title={row.reason ?? undefined}>{row.reason || "—"}</span> },

@@ -46,6 +46,24 @@ function tableFields(input: Partial<TableFields> | null | undefined): TableField
   return { name: requiredText(input.name, "a table name", 80), code: optionalText(input.code, "a table code", 24), capacity, sortOrder };
 }
 
+async function requireUniqueTable(
+  transaction: Transaction, db: Firestore, scope: TableScope, id: string, fields: TableFields, existing?: CafeTable,
+) {
+  const tables = db.collection(TABLES_COLLECTION).where("cafeId", "==", scope.cafeId).where("branchId", "==", scope.branchId);
+  if (fields.name !== existing?.name) {
+    const matches = await transaction.get(tables.where("name", "==", fields.name).limit(2));
+    if (matches.docs.some((record) => record.id !== id)) {
+      throw new SalesRequestError("This branch already has a table with that name.", 409);
+    }
+  }
+  if (fields.code && fields.code !== existing?.code) {
+    const matches = await transaction.get(tables.where("code", "==", fields.code).limit(2));
+    if (matches.docs.some((record) => record.id !== id)) {
+      throw new SalesRequestError("This branch already has a table with that code.", 409);
+    }
+  }
+}
+
 export async function manageTable(db: Firestore, uid: string, body: unknown) {
   const input = body as Partial<TableScope & { action: string; id: string; fields: TableFields }> | null;
   const scope = { cafeId: salesId(input?.cafeId), branchId: salesId(input?.branchId) };
@@ -58,14 +76,15 @@ export async function manageTable(db: Firestore, uid: string, body: unknown) {
   return db.runTransaction(async (transaction) => {
     await authorizeSale(transaction, db, uid, scope.cafeId, scope.branchId, "tables:manage", new Date());
     const timestamp = FieldValue.serverTimestamp();
-    if (action === "create") {
+    if (action === "create" && fields) {
       const ref = db.collection(TABLES_COLLECTION).doc(id);
       const existing = (await transaction.get(ref)).data();
       if (existing) {
         if (existing.cafeId === scope.cafeId && existing.branchId === scope.branchId && existing.createdByUserId === uid
-          && fields && Object.entries(fields).every(([key, value]) => existing[key] === value)) return { id };
+          && Object.entries(fields).every(([key, value]) => existing[key] === value)) return { id };
         throw new SalesRequestError("This table identifier is already in use.", 409);
       }
+      await requireUniqueTable(transaction, db, scope, id, fields);
       transaction.create(ref, {
         ...scope, ...fields, status: "available", activeOrderId: null, activeOrderSummary: null,
         createdByUserId: uid, createdAt: timestamp, updatedAt: timestamp,
@@ -73,7 +92,8 @@ export async function manageTable(db: Firestore, uid: string, body: unknown) {
       return { id };
     }
     const { ref, table } = await readScopedTable(transaction, db, scope, id);
-    if (action === "edit") {
+    if (action === "edit" && fields) {
+      await requireUniqueTable(transaction, db, scope, id, fields, table);
       transaction.update(ref, { ...fields, updatedAt: timestamp });
     } else {
       if (table.status === "occupied" || table.activeOrderId) {

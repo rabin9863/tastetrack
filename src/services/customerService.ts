@@ -1,31 +1,34 @@
 import { orderBy, where } from "firebase/firestore";
 import { CUSTOMERS_COLLECTION } from "@/constants/firestore";
-import { createCoreRecord, getCoreRecord, listCoreRecords, updateCoreRecord, type CoreCursor } from "@/services/coreFirestore";
+import { auth } from "@/lib/firebase/config";
+import { getCoreRecord, listCoreRecords, type CoreCursor } from "@/services/coreFirestore";
+import { submitCoreMutation } from "@/services/coreMutations";
 import type { Customer, RecordStatus } from "@/types/coreDomain";
-import { option, optionalEmail, optionalPhone, optionalText, recordStatuses, requiredText } from "@/utils/coreValidation";
 
-export type CustomerInput = Pick<Customer, "name" | "phoneNumber" | "email" | "notes">;
+type CustomerInput = Pick<Customer, "name" | "phoneNumber" | "email" | "notes">;
 
-function validateCustomer(input: CustomerInput) {
-  return {
-    name: requiredText(input.name, "a customer name", 100), phoneNumber: optionalPhone(input.phoneNumber),
-    email: optionalEmail(input.email), notes: optionalText(input.notes, "notes", 1000),
-  };
+interface CustomerCreated {
+  id: string;
+  name: string;
+  status: RecordStatus;
+  phoneNumber: string | null;
+  existing: boolean;
+  message?: string;
 }
 
-export function createCustomer(cafeId: string, input: CustomerInput) {
-  return createCoreRecord(CUSTOMERS_COLLECTION, cafeId, {
-    ...validateCustomer(input), userId: null, status: "active", firstVisitAt: null, lastVisitAt: null,
-    totalVisits: 0, totalOrders: 0, totalSpentNpr: 0, averageOrderValueNpr: 0, loyaltyPoints: 0,
-  });
+export const submitCustomer = <T,>(body: object, path: "/api/customers" | "/api/customers/remediation" = "/api/customers") =>
+  submitCoreMutation<T>(auth.currentUser?.uid ?? "", path, body);
+
+export function createCustomer(cafeId: string, input: CustomerInput, id: string) {
+  return submitCustomer<CustomerCreated>({ cafeId, id, action: "create", ...input });
 }
 
 export function updateCustomer(cafeId: string, id: string, input: CustomerInput) {
-  return updateCoreRecord(CUSTOMERS_COLLECTION, cafeId, id, validateCustomer(input));
+  return submitCustomer({ cafeId, id, action: "update", ...input });
 }
 
 export function setCustomerStatus(cafeId: string, id: string, status: RecordStatus) {
-  return updateCoreRecord(CUSTOMERS_COLLECTION, cafeId, id, { status: option(status, recordStatuses, "status") });
+  return submitCustomer({ cafeId, id, action: "status", status });
 }
 
 export function getCustomer(cafeId: string, id: string) {
@@ -34,16 +37,12 @@ export function getCustomer(cafeId: string, id: string) {
 
 export function listCustomers(cafeId: string, status?: RecordStatus, cursor: CoreCursor | null = null) {
   return listCoreRecords<Customer>(CUSTOMERS_COLLECTION, cafeId, cursor, [
-    ...(status ? [where("status", "==", status)] : []), orderBy("createdAt", "desc"),
+    status ? where("status", "==", status) : where("status", "in", ["active", "inactive"]),
+    orderBy("createdAt", "desc"),
   ]);
 }
 
-export async function findCustomerByPhone(
-  cafeId: string, phone: string, status?: RecordStatus, cursor: CoreCursor | null = null,
-) {
-  const normalized = optionalPhone(phone);
-  if (!normalized) return { rows: [], next: null };
-  return listCoreRecords<Customer>(CUSTOMERS_COLLECTION, cafeId, cursor, [
-    where("phoneNumber", "==", normalized), ...(status ? [where("status", "==", status)] : []),
-  ]);
+export async function findCustomerByPhone(cafeId: string, phoneNumber: string, status?: RecordStatus) {
+  const { customer } = await submitCustomer<{ customer: Customer | null }>({ cafeId, phoneNumber, action: "lookup" });
+  return { rows: customer && (!status || customer.status === status) ? [customer] : [], next: null };
 }

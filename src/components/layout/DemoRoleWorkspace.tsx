@@ -1,7 +1,8 @@
-import { Badge } from "@/components/ui/Badge";
+import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { DemoBanner } from "@/components/ui/DemoBanner";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { buttonStyles } from "@/components/ui/Button";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { getNavigationForRole } from "@/config/navigation";
 import { getRoleConfig } from "@/config/roles";
@@ -17,12 +18,13 @@ export function DemoRoleWorkspace({ role }: DemoRoleWorkspaceProps) {
   const visibleItems = sections.flatMap((section) => section.items).slice(0, 6);
 
   return (
-    <DashboardShell role={role}>
+    <DashboardShell role={role} demo>
       <div className="space-y-6">
         <PageHeader
-          description={`${roleConfig.description} This demo route uses frontend sample data only and does not grant production access.`}
+          description={roleConfig.description}
           eyebrow="Demo Mode"
           title={`${roleConfig.label} Preview`}
+          actions={<Link href="/demo" className={buttonStyles({ variant: "outline" })}>All demos</Link>}
         />
         <DemoBanner />
         <Card>
@@ -30,11 +32,8 @@ export function DemoRoleWorkspace({ role }: DemoRoleWorkspaceProps) {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <CardTitle>Role Interface Preview</CardTitle>
-                <CardDescription>
-                  Demo navigation is separate from Firebase-backed authorization.
-                </CardDescription>
+                <CardDescription>Explore the features available to this role.</CardDescription>
               </div>
-              <Badge variant="warning">Not production access</Badge>
             </div>
           </CardHeader>
           <CardContent>
@@ -48,9 +47,6 @@ export function DemoRoleWorkspace({ role }: DemoRoleWorkspaceProps) {
                   <h2 className="mt-4 text-sm font-semibold text-[var(--foreground)]">
                     {item.title}
                   </h2>
-                  <p className="mt-2 text-sm leading-6 text-[var(--muted-foreground)]">
-                    Preview route prepared for the TasteTrack interface.
-                  </p>
                 </div>
               ))}
             </div>

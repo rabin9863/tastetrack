@@ -47,7 +47,7 @@ export async function writeInventory(db: Firestore, uid: string, body: unknown) 
     .doc(branchId).collection(BRANCH_STOCK_COLLECTION).doc(inventoryItemId);
 
   return db.runTransaction(async (transaction) => {
-    await authorizeCoreMutation(transaction, db, uid, cafeId, "inventory:view");
+    await authorizeCoreMutation(transaction, db, uid, cafeId, "inventory:view", "inventoryAnalytics");
     await requireCoreBranch(transaction, db, cafeId, branchId, true);
     const [previousMovement, item, stock] = await transaction.getAll(ref, itemRef, stockRef);
     if (previousMovement.exists) {

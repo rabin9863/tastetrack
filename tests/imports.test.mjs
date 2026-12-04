@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { doc, getDocFromServer, setDoc, updateDoc } from "firebase/firestore";
+import { importFixture } from "./helpers/import-fixture.mjs";
+
+const fixture = importFixture();
+const { db, ids, accounts, setup, close, request, upload, action, stock, date, slashDate, aggregate } = fixture;
+const sales = [
+  "When,Time,Order Number,Invoice,Counter,Item,Sku,Qty,Rate,Discount,Total,Cost,Phone,Guest,Service Type,Payment,Table,Staff,Category",
+  `${slashDate},14:18,STORE-51,B-51,Old Main,Legacy Latte,LAT-1,2,100.25,10,230.50,30.15,9812345678,Customer Snapshot,table,eSewa,T-4,Old Staff,Old Drinks`,
+  `${slashDate},,STORE-51,B-51,Old Main,"Cardamom, Cake",,1,40,10,230.50,,,,,,,,Legacy Bakery`,
+  `${slashDate},15:15,STORE-52,B-52,annex,Latte,,1,50,0,50,,,,pickup,bank transfer,,Unlinked Staff,`,
+].join("\r\n");
+
+async function ok(result) {
+  const { status, data } = await result;
+  assert.equal(status, 200, JSON.stringify(data));
+  return data;
+}
+async function job(result) { return (await ok(result)).job; }
+async function validate(uploaded, options = uploaded.options) { return job(action(uploaded, "validate", { options })); }
+async function confirm(review) { return job(action(review, "confirm", { confirmed: true, revision: review.revision })); }
+async function run(review) {
+  let pending = await confirm(review);
+  while (pending.status === "importing") pending = await job(action(pending, "process"));
+  return pending;
+}
+const imports = (name) => db.collection(name).where("cafeId", "==", ids.cafe).where("source", "==", "import").get();
+
+before(() => setup());
+after(close);
+
+function saleOptions(uploaded) {
+  return { ...uploaded.options, mapping: { ...uploaded.options.mapping, date: 0, branch: 4 },
+    aliases: { branch: "Old Main = Main", product: "Legacy Latte = Latte", staff: "Old Staff = Staff Member" } };
+}
+
+test("upload, mapping, grouped historical bills, snapshots, matching, analytics, and retry", async () => {
+  const initial = await job(upload("sales", sales, { branchId: "", who: "admin" }));
+  assert.equal(initial.status, "uploaded");
+  assert.equal(initial.totalRows, 3);
+  assert.equal(initial.options.mapping.quantity, 7);
+  assert.equal(initial.options.mapping.price, 8);
+  assert.equal((await action(initial, "process")).status, 409);
+  assert.equal((await imports("orders")).size, 0);
+  const preview = await validate(initial, saleOptions(initial));
+  assert.equal(preview.status, "ready", JSON.stringify(preview.errors));
+  assert.equal(preview.preview.orders, 2);
+  assert.equal(preview.preview.bills, 2);
+  assert.equal(preview.preview.customersMatched, 1);
+  assert.equal(preview.preview.productsUnmatched, 1);
+  assert.equal(preview.preview.from, date);
+  assert.match(preview.preview.rows[0].details, /\+9779812345678/);
+  assert.deepEqual([...preview.preview.branches].sort(), ["Annex", "Main"]);
+  assert.equal((await action(preview, "confirm", { confirmed: false, revision: preview.revision })).status, 400);
+  assert.equal((await action(preview, "confirm", { confirmed: true, revision: "older-review" })).status, 409);
+  assert.equal((await imports("bills")).size, 0);
+  const done = await run(preview);
+  assert.equal(done.status, "completed");
+  assert.equal(done.importedRows, 3);
+  const orders = (await imports("orders")).docs;
+  const main = orders.find((record) => record.get("branchId") === ids.main);
+  const annex = orders.find((record) => record.get("branchId") === ids.annex);
+  assert.equal(main.get("status"), "completed");
+  assert.equal(main.get("paymentMethod"), "digital_wallet");
+  assert.equal(main.get("originalPaymentMethod"), "eSewa");
+  assert.equal(main.get("tableId"), null);
+  assert.equal(main.get("tableName"), "T-4");
+  assert.equal(main.get("staffProfileId"), ids.staff);
+  assert.equal(main.get("staffNameSnapshot"), "Old Staff");
+  assert.equal(main.get("customerId"), ids.customer);
+  assert.equal(main.get("customerName"), "Customer Snapshot");
+  assert.equal(main.get("importJobId"), done.id);
+  assert.equal(main.get("sourceRowNumber"), 2);
+  assert.equal(main.get("sourceExternalId"), "STORE-51");
+  assert.equal(main.get("totalNpr"), 230.50);
+  const [latte, cake] = main.get("items");
+  assert.equal(latte.unitPriceNpr, 100.25);
+  assert.equal(latte.estimatedUnitCostNpr, 30.15);
+  assert.equal(latte.categoryNameSnapshot, "Old Drinks");
+  assert.equal(latte.menuItemId, ids.latte);
+  assert.equal(latte.discountAllocatedNpr + cake.discountAllocatedNpr, 10);
+  assert.match(cake.menuItemId, /^historical-/);
+  assert.equal(cake.name, "Cardamom, Cake");
+  assert.equal(annex.get("customerId"), null);
+  assert.equal(annex.get("staffProfileId"), null);
+  assert.equal(annex.get("staffNameSnapshot"), "Unlinked Staff");
+  assert.equal(annex.get("paymentMethod"), "qr_bank");
+  const bill = await db.doc(`bills/${main.get("billId")}`).get();
+  assert.equal(bill.get("billNumber"), "B-51");
+  assert.equal(bill.get("orderId"), main.id);
+  const daily = await aggregate("analyticsDaily", ids.main, date).get();
+  assert.equal(daily.get("netSalesPaisa"), 23050);
+  assert.equal(daily.get("orderCount"), 1);
+  assert.equal((await aggregate("analyticsMonthly", ids.main, date.slice(0, 7)).get()).get("netSalesPaisa"), 23050);
+  assert.equal((await aggregate("analyticsHourly", ids.main, `${date}T14`).get()).get("netSalesPaisa"), 23050);
+  assert.equal((await aggregate("analyticsProducts", ids.main, ids.latte).get()).get("unitsSold"), 2);
+  assert.equal((await aggregate("analyticsStaff", ids.main, ids.staff).get()).get("orderCount"), 1);
+  assert.equal((await aggregate("analyticsCustomers", ids.main, ids.customer).get()).get("totalSpentPaisa"), 23050);
+  assert.equal((await aggregate("analyticsProfit", ids.main, "daily", date).get()).get("estimatedFoodCostPaisa"), 6030);
+  assert.equal((await stock.get()).get("currentQuantityMilli"), 90000);
+  assert.equal((await db.collection("salesCounters").get()).docs.filter((record) => record.id.includes(ids.cafe)).length, 0);
+  const customer = await db.doc(`customers/${ids.customer}`).get();
+  assert.equal(customer.get("totalOrders"), 2);
+  assert.equal(customer.get("totalSpentNpr"), 730.50);
+  assert.ok(customer.get("firstVisitAt").toMillis() < customer.get("lastVisitAt").toMillis());
+  const retried = await job(action(done, "process"));
+  assert.equal(retried.importedRows, 3);
+  const repeated = await job(upload("sales", sales, { branchId: "", fileName: "renamed.csv" }));
+  const repeatPreview = await validate(repeated, saleOptions(repeated));
+  assert.equal(repeatPreview.preview.duplicates, 3);
+  assert.equal(repeatPreview.preview.orders, 0);
+  const repeat = await run(repeatPreview);
+  assert.equal(repeat.importedRows, 0);
+  assert.equal(repeat.skippedRows, 3);
+  assert.equal((await imports("bills")).size, 2);
+  assert.equal((await daily.ref.get()).get("netSalesPaisa"), 23050);
+  assert.equal((await customer.ref.get()).get("totalOrders"), 2);
+  const history = await ok(request(`/api/imports?cafeId=${ids.cafe}`));
+  assert.equal(history.jobs.find((entry) => entry.id === done.id).confirmedByName, "Import owner");
+  assert.equal(history.jobs[0].preview, undefined);
+  const detail = await job(request(`/api/imports?cafeId=${ids.cafe}&jobId=${done.id}`));
+  assert.equal(detail.options.mapping.date, 0);
+  assert.equal(detail.fileHash, undefined);
+});
+
+test("expense import applies dated deltas, preserves multiline text, and retries once", async () => {
+  const csv = `date,description,category,amount,payment,reference\n${date},"Office, rent\nNovember",Rent,120.05,card,EXP-1`;
+  const ready = await validate(await job(upload("expenses", csv, { branchId: "" })));
+  const completed = await run(ready);
+  assert.equal(completed.importedRows, 1);
+  const expense = (await imports("expenses")).docs[0];
+  assert.equal(expense.get("description"), "Office, rent November");
+  assert.equal(expense.get("analyticsApplied"), true);
+  const daily = aggregate("analyticsProfit", null, "daily", date);
+  const monthly = aggregate("analyticsProfit", null, "monthly", date.slice(0, 7));
+  assert.equal((await daily.get()).get("totalExpensePaisa"), 12005);
+  assert.equal((await monthly.get()).get("estimatedOperatingResultPaisa"), -12005);
+  assert.equal((await run(await validate(await job(upload("expenses", csv, { branchId: "" }))))).skippedRows, 1);
+  assert.equal((await monthly.get()).get("totalExpensePaisa"), 12005);
+  await ok(request("/api/expenses", { body: { cafeId: ids.cafe, id: expense.id, mutationId: crypto.randomUUID(), action: "update",
+    input: { date, amountNpr: 100, description: "Corrected rent", category: "rent", branchId: null } } }));
+  assert.equal((await monthly.get()).get("totalExpensePaisa"), 10000);
+});
+
+test("inventory history validates units and updates only the ledger and analytics", async () => {
+  const csv = `date,sku,movement_type,quantity,unit,unit_cost,reason,reference\n${date},MI-1,waste,3.25,ml,2,Spoiled,ST-1\n${date},MI-1,adjustment,-2,ml,,Audit,ST-2`;
+  const invalid = await validate(await job(upload("inventory", csv.replace("3.25,ml", "3.25,l"))));
+  assert.equal(invalid.invalidRows, 1);
+  assert.equal((await action(invalid, "confirm", { confirmed: true, revision: invalid.revision })).status, 409);
+  const ready = await validate(await job(upload("inventory", csv)));
+  assert.equal((await run(ready)).importedRows, 2);
+  const history = await imports("inventoryTransactions");
+  assert.equal(history.size, 2);
+  const adjustment = history.docs.find((record) => record.get("type") === "adjustment");
+  assert.equal(adjustment.get("quantityDeltaMilli"), -2000);
+  assert.equal(adjustment.get("analyticsOnly"), true);
+  const summary = await aggregate("analyticsInventory", ids.main, ids.milk).get();
+  assert.equal(summary.get("wastedQuantityMilli"), 3250);
+  assert.equal(summary.get("wasteCostPaisa"), 650);
+  assert.equal(summary.get("adjustmentQuantityMilli"), -2000);
+  assert.equal(summary.get("lastMovementAt").toDate().toISOString().slice(11), "18:15:00.000Z");
+  assert.equal((await stock.get()).get("currentQuantityMilli"), 90000);
+  assert.equal((await stock.get()).get("lastTransactionId"), "old");
+});
+
+test("invalid and ambiguous dates require corrections and validation reports exclude contacts", async () => {
+  const make = (value) => `Date,Item,Qty,Rate,Order Type,Payment,Phone\n${value},Latte,1,100,table,cash,9812345678`;
+  const invalid = await validate(await job(upload("sales", make("2025-02-30"))));
+  assert.equal(invalid.invalidRows, 1);
+  assert.equal(invalid.status, "failed");
+  assert.doesNotMatch(JSON.stringify(invalid.preview.issues), /9812345678/);
+  const initial = await job(upload("sales", make("01/02/2026")));
+  const ambiguous = await validate(initial);
+  assert.match(ambiguous.preview.issues[0].message, /Ambiguous/);
+  const review = await validate(ambiguous, { ...ambiguous.options, dateFormat: "DD/MM/YYYY" });
+  assert.equal(review.status, "ready");
+  assert.equal(review.preview.from, "2026-02-01");
+  assert.match(review.preview.warnings[0], /one order per row/);
+  const mismatch = await job(upload("sales", sales.replaceAll("230.50", "220.50"), { branchId: "" }));
+  const reused = await validate(mismatch, saleOptions(mismatch));
+  assert.ok(reused.invalidRows > 0);
+});
+
+test("role, subscription, cross-cafe branch and job isolation, and client write rules", async () => {
+  const csv = "name,phone\nGuest,9811111234";
+  assert.equal((await upload("customers", csv, { who: "staff", branchId: "" })).status, 403);
+  assert.equal((await upload("customers", csv, { who: "outsider", branchId: "" })).status, 403);
+  assert.equal((await upload("customers", csv, { who: "outsider", cafeId: ids.outside, branchId: "" })).status, 403);
+  assert.equal((await upload("sales", sales, { branchId: ids.outside })).status, 403);
+  assert.equal((await upload("customers", csv, { fileName: "test.xlsx", branchId: "" })).status, 415);
+  assert.equal((await upload("customers", csv, { mime: "application/pdf", branchId: "" })).status, 415);
+  assert.equal((await upload("customers", "name,phone\n\"bad quote,9811111234", { branchId: "" })).status, 400);
+  const uploaded = await job(upload("customers", csv, { branchId: "" }));
+  assert.equal((await action(uploaded, "validate", { options: uploaded.options }, "staff")).status, 403);
+  assert.equal((await request(`/api/imports?cafeId=${ids.cafe}&jobId=${uploaded.id}`, { who: "outsider" })).status, 403);
+  const firestore = accounts.owner.firestore;
+  for (const collection of ["orders", "bills", "inventoryTransactions", "importJobs"]) {
+    await assert.rejects(setDoc(doc(firestore, collection, "spoofed-import"), { cafeId: ids.cafe, source: "import", status: "completed" }),
+      { code: "permission-denied" });
+  }
+  await assert.rejects(getDocFromServer(doc(firestore, "importJobs", uploaded.id)), { code: "permission-denied" });
+});
+
+test("customer CSV imports contact details, handles existing phones, and retains editable records", async () => {
+  const csv = "name,phone,email,total_spent\nExisting customer,9812345678,legacy@example.test,90000\nNew customer,9800000001,new@example.test,80000";
+  const ready = await validate(await job(upload("customers", csv, { branchId: "" })));
+  assert.equal(ready.preview.customersMatched, 1);
+  assert.equal(ready.preview.customersToCreate, 1);
+  const completed = await run(ready);
+  assert.equal(completed.importedRows, 1);
+  assert.equal(completed.skippedRows, 1);
+  const imported = (await imports("customers")).docs[0];
+  assert.equal(imported.get("phoneNumber"), "+9779800000001");
+  assert.equal(imported.get("totalSpentNpr"), 0);
+  assert.equal(imported.get("email"), "new@example.test");
+  const clientRecord = doc(accounts.owner.firestore, "customers", imported.id);
+  const { serverTimestamp } = await import("firebase/firestore");
+  await assert.rejects(updateDoc(clientRecord, { name: "Bypassed customer endpoint", updatedAt: serverTimestamp() }), { code: "permission-denied" });
+  await ok(request("/api/customers", { body: { cafeId: ids.cafe, action: "update", id: imported.id, name: "Updated customer",
+    phoneNumber: imported.get("phoneNumber"), email: imported.get("email") } }));
+  assert.equal((await imported.ref.get()).get("name"), "Updated customer");
+});
+
+test("large imports persist chunk progress and overlapping requests apply every record only once", async () => {
+  const csv = ["date,description,category,amount",
+    ...Array.from({ length: 25 }, (_, index) => `2026-03-01,Supply ${index},consumables,1.25`)].join("\n");
+  const initial = await job(upload("expenses", csv));
+  const review = await validate(initial);
+  assert.equal(review.unitCount, 25);
+  await confirm(review);
+  const first = await job(action(review, "process"));
+  assert.equal(first.cursor, 12);
+  assert.equal(first.status, "importing");
+  assert.equal((await job(request(`/api/imports?cafeId=${ids.cafe}&jobId=${first.id}`))).cursor, 12);
+  await Promise.all([job(action(review, "process")), job(action(review, "process"))]);
+  const final = await job(action(review, "process"));
+  assert.equal(final.status, "completed");
+  assert.equal(final.importedRows, 25);
+  assert.equal((await aggregate("analyticsProfit", ids.main, "daily", "2026-03-01").get()).get("totalExpensePaisa"), 3125);
+});
+
+test("explicit line discounts backfill per-product discounts and count repeated products once", async () => {
+  const csv = [
+    "date,time,order_number,bill_number,item,qty,rate,discount,total,order_type,payment,phone,customer_name",
+    "2026-04-02,22:30Z,L-1,LB-1,Latte,1,100,10,90,pickup,card,9800000002,New Patron",
+    "2026-04-02,,,LB-1,Latte,1,125,25,100,,,,",
+  ].join("\n");
+  const uploaded = await job(upload("sales", csv));
+  const options = { ...uploaded.options, discountMode: "line", totalMode: "line", createCustomers: true };
+  assert.equal((await action(uploaded, "validate", { options: { ...options, mapping: { ...options.mapping, quantity: options.mapping.price } } })).status, 400);
+  const review = await validate(uploaded, options);
+  assert.equal(review.status, "ready");
+  assert.equal(review.preview.orders, 1);
+  assert.equal(review.preview.from, "2026-04-03");
+  assert.equal(review.preview.customersToCreate, 1);
+  const productRef = aggregate("analyticsProducts", ids.main, ids.latte);
+  const before = await productRef.get();
+  const done = await run(review);
+  const after = await productRef.get();
+  assert.equal(after.get("orderCount") - (before.get("orderCount") ?? 0), 1);
+  assert.equal(after.get("discountAllocatedPaisa") - (before.get("discountAllocatedPaisa") ?? 0), 3500);
+  assert.equal(done.importedRows, 2);
+  assert.equal(done.importedRecords, 1);
+  const order = (await imports("orders")).docs.find((record) => record.get("importJobId") === done.id);
+  assert.deepEqual(order.get("sourceRows"), [2, 3]);
+  assert.deepEqual(order.get("items").map((item) => item.discountAllocatedNpr), [10, 25]);
+  assert.equal(order.get("totalNpr"), 190);
+  assert.equal((await db.doc(`customers/${order.get("customerId")}`).get()).get("totalSpentNpr"), 190);
+});
+
+test("a conflict discovered after confirmation is reported without blocking the next record", async () => {
+  const csv = `date,description,category,amount,reference\n${date},=1+1,rent,10,C-1\n${date},Next expense,other,1,C-2`;
+  const initial = await validate(await job(upload("expenses", csv)));
+  const competing = await validate(await job(upload("expenses", csv.replace(",10,C-1", ",11,C-1").split("\n").slice(0, 2).join("\n"))));
+  await confirm(initial);
+  assert.equal((await run(competing)).importedRows, 1);
+  const done = await job(action(initial, "process"));
+  assert.equal(done.status, "completed_with_errors");
+  assert.equal(done.importedRows, 1);
+  assert.equal(done.failedRows, 1);
+  assert.equal(done.errors[0].row, 2);
+  assert.match(done.errors[0].message, /different values/);
+  const expenses = (await imports("expenses")).docs;
+  assert.equal(expenses.find((record) => record.get("importJobId") === competing.id).get("description"), "=1+1");
+  assert.equal(expenses.find((record) => record.get("importJobId") === initial.id).get("description"), "Next expense");
+});

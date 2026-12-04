@@ -125,6 +125,7 @@ export function PosWorkspace({
   const [notes, setNotes] = useState(order?.notes ?? "");
   const [reviewing, setReviewing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [removal, setRemoval] = useState<{ line: CartLine; fromQuantity: boolean } | null>(null);
   const [result, setResult] = useState<CheckoutResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -145,7 +146,7 @@ export function PosWorkspace({
   const canCheckout = cart.length > 0 && !pendingSave && (order ? !dirty : !table);
 
   async function save() {
-    if (savingRef.current) return;
+    if (savingRef.current || !cart.length || subtotal == null) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError("");
@@ -180,26 +181,55 @@ export function PosWorkspace({
     // The cart remains editable so items can be removed if the total exceeds the supported amount.
   }
 
-  function changeQuantity(id: string, by: number) {
+  function removeItem(line: CartLine) {
+    setCart((rows) => rows.filter(({ menuItemId }) => menuItemId !== line.menuItemId));
     setCartMessage("");
-    setCart((lines) => lines.map((line) => line.menuItemId === id
-      ? { ...line, quantity: Math.max(1, Math.min(MAX_LINE_QUANTITY, line.quantity + by)) }
-      : line));
+    setRemoval(null);
+  }
+
+  function requestRemoval(line: CartLine, fromQuantity: boolean) {
+    if (order?.items.some((item) => item.menuItemId === line.menuItemId)) {
+      setRemoval({ line, fromQuantity });
+    } else {
+      removeItem(line);
+    }
+  }
+
+  function changeQuantity(line: CartLine, by: number) {
+    if (line.quantity === 1 && by < 0) {
+      requestRemoval(line, true);
+      return;
+    }
+    setCartMessage("");
+    setCart((lines) => lines.map((item) => item.menuItemId === line.menuItemId
+      ? { ...item, quantity: Math.max(1, Math.min(MAX_LINE_QUANTITY, item.quantity + by)) }
+      : item));
   }
 
   function addItem(item: MenuItem) {
+    if (item.status !== "active") {
+      setCartMessage(`${item.name} is unavailable.`);
+      return;
+    }
+    let unitPriceNpr: number;
+    try {
+      unitPriceNpr = nprToPaisa(item.sellingPriceNpr) / 100;
+    } catch {
+      setCartMessage(`${item.name} has an invalid price. Update its price in Menu.`);
+      return;
+    }
     const existing = cart.find(({ menuItemId }) => menuItemId === item.id);
     if (existing) {
       if (existing.quantity >= MAX_LINE_QUANTITY) {
         setCartMessage(`The quantity limit for ${item.name} is ${MAX_LINE_QUANTITY}.`);
         return;
       }
-      changeQuantity(item.id, 1);
+      changeQuantity(existing, 1);
     } else if (cart.length >= MAX_CART_LINES) {
       setCartMessage(`An order can contain up to ${MAX_CART_LINES} different items.`);
     } else {
       setCartMessage("");
-      setCart((lines) => [...lines, { menuItemId: item.id, name: item.name, quantity: 1, unitPriceNpr: nprToPaisa(item.sellingPriceNpr) / 100 }]);
+      setCart((lines) => [...lines, { menuItemId: item.id, name: item.name, quantity: 1, unitPriceNpr }]);
     }
   }
 
@@ -236,13 +266,13 @@ export function PosWorkspace({
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="mr-auto text-xs text-slate-600">{formatSaleNpr(line.unitPriceNpr)} each</span>
-                        <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line.menuItemId, -1)}
-                          disabled={line.quantity <= 1} aria-label={`Decrease ${line.name} quantity`}><Minus className="size-4" /></Button>
+                        <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line, -1)}
+                          aria-label={`Decrease ${line.name} quantity`}><Minus className="size-4" /></Button>
                         <span className="min-w-5 text-center text-sm font-semibold tabular-nums" aria-label={`${line.name} quantity`}>{line.quantity}</span>
-                        <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line.menuItemId, 1)}
+                        <Button variant="outline" size="sm" className="size-9 px-0" onClick={() => changeQuantity(line, 1)}
                           disabled={line.quantity >= MAX_LINE_QUANTITY} aria-label={`Increase ${line.name} quantity`}><Plus className="size-4" /></Button>
                         <Button variant="ghost" size="sm" className="size-9 px-0 text-red-800" aria-label={`Remove ${line.name}`}
-                          onClick={() => { setCart((rows) => rows.filter(({ menuItemId }) => menuItemId !== line.menuItemId)); setCartMessage(""); }}><Trash2 className="size-4" /></Button>
+                          onClick={() => requestRemoval(line, false)}><Trash2 className="size-4" /></Button>
                       </div>
                     </li>
                   ))}
@@ -282,9 +312,18 @@ export function PosWorkspace({
           setCustomer(null);
           setNotes("");
         }} />}
-      {cancelling && order && <OperationEditor title="Cancel unpaid order"
-        description={table ? "The table will become available for a new order." : "This order will leave the open takeaway list."}
-        submitLabel="Cancel Order" onClose={() => setCancelling(false)} onSuccess={() => router.replace(destination)}
+      {removal && <OperationDialog title={`Remove ${removal.line.name} from this order?`}
+        description={removal.fromQuantity ? "Reducing the quantity to zero removes this item when you save the order." : "Save the order to apply the removal."}
+        onClose={() => setRemoval(null)}>
+        <div className="flex flex-wrap justify-end gap-2 px-5 py-4 sm:px-7">
+          <Button variant="outline" onClick={() => setRemoval(null)}>Cancel</Button>
+          <Button variant="danger" onClick={() => removeItem(removal.line)}>Remove item</Button>
+        </div>
+      </OperationDialog>}
+      {cancelling && order && <OperationEditor title="Cancel this order?"
+        description={`The order will be marked cancelled.${table ? " The table will become available." : ""} This action cannot be undone.`}
+        destructive cancelLabel="Keep Order" submitLabel="Cancel Order"
+        onClose={() => setCancelling(false)} onSuccess={() => router.replace(destination)}
         onSave={async () => {
           try {
             await submitOrderCancellation(user, order);

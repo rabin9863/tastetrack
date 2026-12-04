@@ -2,6 +2,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { ORDERS_COLLECTION } from "@/constants/firestore";
 import { authorizeSale, salesId, SalesRequestError } from "@/services/server/salesAccess";
 import { dailySalesCounter, operationId, orderRevision, parseOrderDraft, readSaleItems, readSalesCustomer, readSaleStaff, salesRequestHash } from "@/services/server/salesRecords";
+import { runIdempotentTransaction } from "@/services/server/transactions";
 import { readScopedTable } from "@/services/server/tableService";
 import type { Order } from "@/types/sales";
 import type { SaveOpenOrderInput } from "@/types/tableOperations";
@@ -19,13 +20,13 @@ function parseOpenOrder(body: unknown): SaveOpenOrderInput {
 
 export function saveOpenOrder(db: Firestore, uid: string, body: unknown) {
   const input = parseOpenOrder(body);
-  const { id, cafeId, branchId, tableId, orderType, customerId, notes, mutationId } = input;
+  const { id, cafeId, branchId, tableId, orderType, notes, mutationId } = input;
   const now = new Date();
   const counter = dailySalesCounter(db, cafeId, branchId, now);
   const ref = db.collection(ORDERS_COLLECTION).doc(id);
   const requestHash = salesRequestHash(input);
 
-  return db.runTransaction(async (transaction) => {
+  return runIdempotentTransaction(db, async (transaction) => {
     const actor = await authorizeSale(transaction, db, uid, cafeId, branchId, "orders:create", now);
     const saved = (await transaction.get(ref)).data() as (Order & { lastSaveId?: string; lastSaveHash?: string; lastSavedByUserId?: string }) | undefined;
     if (saved && (saved.cafeId !== cafeId || saved.branchId !== branchId || saved.orderType !== orderType
@@ -59,7 +60,7 @@ export function saveOpenOrder(db: Firestore, uid: string, body: unknown) {
     const revision = input.revision + 1;
     const itemQuantity = lines.reduce((total, line) => total + line.quantity, 0);
     const changes = {
-      items: lines.map(({ item }) => item), itemQuantity, ...totals, customerId,
+      items: lines.map(({ item }) => item), itemQuantity, ...totals, customerId: customer?.ref.id ?? null,
       customerName: customer?.customer.name ?? null, customerPhone: customer?.customer.phoneNumber ?? null,
       notes, revision, lastSaveId: mutationId, lastSaveHash: requestHash, lastSavedByUserId: uid, updatedAt: timestamp,
     };

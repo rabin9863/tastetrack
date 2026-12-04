@@ -27,6 +27,8 @@ export interface OrderItemSnapshot {
   menuItemId: string;
   name: string;
   categoryId: string | null;
+  categoryNameSnapshot?: string | null;
+  discountAllocatedNpr?: number;
   unitPriceNpr: number;
   estimatedUnitCostNpr: number | null;
   quantity: number;
@@ -43,6 +45,7 @@ export interface StockDeduction {
 
 interface SaleFields {
   id: string;
+  source?: "import";
   cafeId: string;
   branchId: string;
   cafeName: string;

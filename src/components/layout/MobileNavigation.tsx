@@ -8,9 +8,10 @@ interface MobileNavigationProps {
   role: UserRole;
   open: boolean;
   onClose: () => void;
+  demo?: boolean;
 }
 
-export function MobileNavigation({ role, open, onClose }: MobileNavigationProps) {
+export function MobileNavigation({ role, open, onClose, demo }: MobileNavigationProps) {
   const workspace = useCafeWorkspace();
   if (!open) {
     return null;
@@ -51,7 +52,7 @@ export function MobileNavigation({ role, open, onClose }: MobileNavigationProps)
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
-          <NavigationList role={role} onNavigate={onClose} />
+          <NavigationList role={role} onNavigate={onClose} demo={demo} />
         </div>
       </aside>
     </div>

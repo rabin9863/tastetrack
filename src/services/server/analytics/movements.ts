@@ -1,4 +1,4 @@
-import { FieldValue, type Firestore, type Transaction } from "firebase-admin/firestore";
+import { FieldValue, type Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
 import type { InventoryTransaction } from "@/types/coreDomain";
 import { divideRounded, nprToPaisa } from "@/utils/saleMath";
 import { quantityScale } from "@/utils/coreValidation";
@@ -7,7 +7,7 @@ import { aggregateDocument, increments } from "./records";
 type AnalyticsMovement = Pick<InventoryTransaction, "cafeId" | "branchId" | "inventoryItemId" | "type" | "quantityMilli" | "unitCostNpr">
   & { quantityDeltaMilli: number; movementOrigin?: "checkout" | "cancellation" };
 
-export function applyInventoryAnalytics(transaction: Transaction, db: Firestore, movement: AnalyticsMovement) {
+export function applyInventoryAnalytics(transaction: Transaction, db: Firestore, movement: AnalyticsMovement, historicalLatest?: Timestamp) {
   const { cafeId, branchId, inventoryItemId, type, quantityMilli, unitCostNpr, quantityDeltaMilli } = movement;
   const restored = movement.movementOrigin === "cancellation";
   const purchase = type === "purchase" && !restored;
@@ -17,7 +17,7 @@ export function applyInventoryAnalytics(transaction: Transaction, db: Firestore,
   const scope = { cafeId, branchId };
   const now = FieldValue.serverTimestamp();
   transaction.set(aggregateDocument(db, "inventory", scope, inventoryItemId), {
-    ...scope, inventoryItemId, lastMovementAt: now, updatedAt: now,
+    ...scope, inventoryItemId, lastMovementAt: historicalLatest ?? now, updatedAt: now,
     ...increments({
       purchasedQuantityMilli: purchase ? quantityMilli : 0,
       usedQuantityMilli: type === "usage" ? quantityMilli : 0,

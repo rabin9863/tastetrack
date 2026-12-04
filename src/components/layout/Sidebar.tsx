@@ -7,10 +7,10 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import type { UserRole } from "@/types";
 
-export function Sidebar({ role }: { role: UserRole }) {
+export function Sidebar({ role, demo }: { role: UserRole; demo?: boolean }) {
   const { profile, user } = useAuth();
   const workspace = useCafeWorkspace();
-  const name = profile?.displayName || user?.email || ROLE_LABELS[role];
+  const name = demo ? ROLE_LABELS[role] : profile?.displayName || user?.email || ROLE_LABELS[role];
 
   return (
     <aside className="sticky top-0 hidden h-dvh w-[16rem] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex xl:w-[17rem]">
@@ -26,7 +26,7 @@ export function Sidebar({ role }: { role: UserRole }) {
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
-        <NavigationList role={role} />
+        <NavigationList role={role} demo={demo} />
       </div>
       <div className="space-y-3 border-t border-slate-100 px-4 py-4">
         {role === "cafe_owner" && workspace?.plan && (

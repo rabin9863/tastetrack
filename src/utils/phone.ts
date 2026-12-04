@@ -17,7 +17,10 @@ export function normalizeNepalPhoneNumber(input: string): NepalPhoneResult {
     };
   }
 
-  const withCountryCode = compact.startsWith("+977") ? compact : `+977${compact}`;
+  const national = compact.startsWith("+977") ? compact.slice(4)
+    : compact.startsWith("977") && compact.length === 13 ? compact.slice(3)
+    : compact.startsWith("0") && compact.length === 11 ? compact.slice(1) : compact;
+  const withCountryCode = `+977${national}`;
 
   if (!NEPAL_MOBILE_PATTERN.test(withCountryCode)) {
     return {

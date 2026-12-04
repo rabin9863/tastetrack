@@ -129,3 +129,20 @@ export interface AnalyticsRecords {
   inventory: InventoryAnalytics;
   profit: ProfitAnalytics;
 }
+
+export interface CanonicalCustomerActivity {
+  id: string;
+  name: string;
+  lastVisitAt: string | null;
+  totalOrders: number;
+  totalVisits: number;
+  totalSpentPaisa: number;
+}
+
+export interface CustomerAnalyticsSummary {
+  customerCount: number;
+  totalSpentPaisa: number;
+  visits: number;
+  returningCount: number;
+  unresolved: number;
+}

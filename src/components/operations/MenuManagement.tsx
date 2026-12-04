@@ -11,12 +11,13 @@ import { createMenuItem, listMenuItems, setMenuItemStatus, updateMenuItem } from
 import type { Category, MenuItem, MenuItemStatus } from "@/types/coreDomain";
 import { CategoryPicker } from "./CategoryPicker";
 import { fieldNumber, fieldText, SelectField, statusLabels, statusOptions, TextAreaField, TextField } from "./Fields";
+import { MenuRecipeEditor } from "./MenuRecipeEditor";
 import { OperationEditor } from "./OperationEditor";
 import { formatNpr, OperationsList, OperationNotice, RecordBadge, searchPage } from "./OperationsList";
 
 const menuStatusOptions = [...statusOptions, { value: "out_of_stock", label: statusLabels.out_of_stock }];
 type MenuEditor = { action: "create" } | { action: "edit"; item: MenuItem; category?: Category }
-  | { action: "status"; item: MenuItem; status: MenuItemStatus };
+  | { action: "recipe"; item: MenuItem } | { action: "status"; item: MenuItem; status: MenuItemStatus };
 
 function ItemEditor({ cafeId, item, category, onClose, onSuccess }: {
   cafeId: string; item?: MenuItem; category?: Category; onClose: () => void; onSuccess: () => void;
@@ -39,7 +40,7 @@ function ItemEditor({ cafeId, item, category, onClose, onSuccess }: {
       <TextField label="Item name" name="name" required maxLength={100} defaultValue={item?.name} />
       <CategoryPicker cafeId={cafeId} current={selected} onChange={setSelected} required />
       <TextField label="Selling price (NPR)" name="price" type="number" min="0" step="0.01" required defaultValue={item?.sellingPriceNpr} />
-      <TextField label="Estimated cost (NPR)" name="cost" type="number" min="0" step="0.01" defaultValue={item?.estimatedCostNpr ?? ""} />
+      <TextField label="Direct estimated cost (NPR)" name="cost" type="number" min="0" step="0.01" defaultValue={item?.estimatedCostNpr ?? ""} />
       <TextField label="SKU" name="sku" maxLength={60} defaultValue={item?.sku ?? ""} />
       <SelectField label="Status" name="status" options={menuStatusOptions} defaultValue={item?.status ?? "active"} />
       <TextAreaField label="Description" name="description" maxLength={500} defaultValue={item?.description ?? ""} />
@@ -96,13 +97,13 @@ export function MenuManagement({ cafeId, canManage }: { cafeId: string; canManag
           { label: "Category", cell: (row) => list.data?.categories.get(row.categoryId)?.name ?? "—" },
           { label: "Price", cell: (row) => formatNpr(row.sellingPriceNpr) },
           ...(canManage ? [
-            { label: "Est. cost", cell: (row: MenuItem) => formatNpr(row.estimatedCostNpr) },
-            { label: "Margin preview", cell: (row: MenuItem) => row.estimatedCostNpr == null ? "—" : formatNpr(row.sellingPriceNpr - row.estimatedCostNpr) },
+            { label: "Direct est. cost", cell: (row: MenuItem) => formatNpr(row.estimatedCostNpr) },
           ] : []),
           { label: "Status", cell: (row) => <RecordBadge status={row.status} /> },
           { label: "Tracking", cell: (row) => row.trackInventory ? "On" : "Off" },
           ...(canManage ? [{ label: "Actions", cell: (row: MenuItem) => <div className="flex gap-1">
             <Button size="sm" variant="ghost" onClick={() => setEditor({ action: "edit", item: row, category: list.data?.categories.get(row.categoryId) })}>Edit</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditor({ action: "recipe", item: row })}>Recipe</Button>
             {row.status !== "active" && <Button size="sm" variant="outline"
               onClick={() => setEditor({ action: "status", item: row, status: "active" })}>Activate</Button>}
             {row.status !== "inactive" && <Button size="sm" variant="outline"
@@ -110,8 +111,10 @@ export function MenuManagement({ cafeId, canManage }: { cafeId: string; canManag
             {row.status === "active" && <Button size="sm" variant="outline" onClick={() => setEditor({ action: "status", item: row, status: "out_of_stock" })}>Mark out of stock</Button>}
           </div> }] : []),
         ]} />
+      {editor?.action === "recipe" && <MenuRecipeEditor cafeId={cafeId} item={editor.item} onClose={() => setEditor(null)} onSuccess={saved} />}
       {editor?.action === "status" && <OperationEditor title={`Set item to ${statusLabels[editor.status].toLowerCase()}`}
-        description={editor.item.name} onClose={() => setEditor(null)} onSuccess={saved}
+        description={editor.status === "inactive" ? `${editor.item.name} will be hidden from new orders. Sales history will be preserved.` : editor.item.name}
+        destructive={editor.status === "inactive"} onClose={() => setEditor(null)} onSuccess={saved}
         onSave={async () => setMenuItemStatus(cafeId, editor.item.id, editor.status)} />}
       {(editor?.action === "edit" || editor?.action === "create") && <ItemEditor cafeId={cafeId}
         item={editor.action === "edit" ? editor.item : undefined} category={editor.action === "edit" ? editor.category : category ?? undefined}

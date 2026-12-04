@@ -10,7 +10,9 @@ service cloud.firestore {
     }
     function activeProfile() {
       return signedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == "active";
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == "active"
+        && (!exists(/databases/$(database)/documents/platformUsers/$(request.auth.uid))
+          || get(/databases/$(database)/documents/platformUsers/$(request.auth.uid)).data.status != "disabled");
     }
     function superAdmin() {
       return activeProfile()
@@ -50,6 +52,17 @@ service cloud.firestore {
       return !(key in data) || data[key] == null
         || (data[key] is string && data[key].size() <= maxLength);
     }
+    function validOnboardingName(value) {
+      return nonEmpty(value, 100) && value.size() >= 2;
+    }
+    function optionalNepalPhone(data, key) {
+      return !(key in data) || data[key] == null
+        || (data[key] is string && data[key].matches('[+]9779[0-9]{9}'));
+    }
+    function optionalEmail(data, key) {
+      return optionalText(data, key, 254) && (!(key in data) || data[key] == null
+        || data[key].matches('[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+'));
+    }
     function newTimestamps(data) {
       return data.createdAt == request.time && data.updatedAt == request.time;
     }
@@ -66,8 +79,8 @@ service cloud.firestore {
           "name", "phone", "email", "address", "province", "district",
           "municipality", "businessType", "ownerUserId", "status", "createdAt", "updatedAt"
         ])
-        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
-        && optionalText(data, "phone", 30) && optionalText(data, "email", 254)
+        && validOnboardingName(data.name)
+        && optionalNepalPhone(data, "phone") && optionalEmail(data, "email")
         && optionalText(data, "address", 250) && optionalText(data, "province", 60)
         && optionalText(data, "district", 100) && optionalText(data, "municipality", 100)
         && optionalText(data, "businessType", 60) && newTimestamps(data)
@@ -85,8 +98,8 @@ service cloud.firestore {
           "status", "isPrimary", "createdAt", "updatedAt"
         ])
         && data.cafeId == cafeId && data.isPrimary == true && data.status == "active"
-        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
-        && optionalText(data, "phone", 30) && optionalText(data, "address", 250)
+        && validOnboardingName(data.name)
+        && optionalNepalPhone(data, "phone") && optionalText(data, "address", 250)
         && optionalText(data, "province", 60) && optionalText(data, "district", 100)
         && newTimestamps(data);
     }
@@ -116,10 +129,9 @@ service cloud.firestore {
           "uid", "displayName", "email", "phoneNumber", "status", "createdAt", "updatedAt"
         ])
         && request.resource.data.uid == uid && request.resource.data.status == "active"
-        && request.resource.data.displayName is string
-        && request.resource.data.displayName.size() >= 2 && request.resource.data.displayName.size() <= 100
+        && validOnboardingName(request.resource.data.displayName)
         && request.resource.data.email == request.auth.token.email
-        && optionalText(request.resource.data, "phoneNumber", 20)
+        && optionalNepalPhone(request.resource.data, "phoneNumber")
         && newTimestamps(request.resource.data);
       allow update: if isSelf(uid) && resource.data.status == "active"
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -230,10 +242,6 @@ service cloud.firestore {
       return validId(branchId)
         && get(/databases/$(database)/documents/branches/$(branchId)).data.cafeId == cafeId;
     }
-    function activeBranch(cafeId, branchId) {
-      return branchBelongs(cafeId, branchId)
-        && get(/databases/$(database)/documents/branches/$(branchId)).data.status == "active";
-    }
 
     // All sales mutations are performed by the authenticated Node.js sales service.
     function salesSubscription(cafeId) {
@@ -243,6 +251,10 @@ service cloud.firestore {
         && (sub.status == "active" || (sub.status == "trial"
           && (explicitEnd is timestamp ? request.time < explicitEnd
             : (sub.startDate is timestamp && request.time < sub.startDate + duration.value(14, "d")))));
+    }
+    function growthSubscription(cafeId) {
+      return salesSubscription(cafeId)
+        && get(/databases/$(database)/documents/subscriptions/$(cafeId)).data.planId in ["growth", "pro", "enterprise"];
     }
     function salesReader(data) {
       return coreReader(data.cafeId) && salesSubscription(data.cafeId)
@@ -263,23 +275,16 @@ service cloud.firestore {
     match /salesCounters/{path=**} {
       allow read, write: if false;
     }
+    match /importJobs/{document=**} {
+      allow read, write: if false;
+    }
     match /menuItemIngredients/{id} {
       allow read, write: if false;
     }
 
-    function validCategory(data) {
-      return data.keys().hasOnly(["cafeId", "name", "description", "sortOrder", "status", "createdAt", "updatedAt"])
-        && nonEmpty(data.name, 100) && optionalText(data, "description", 500)
-        && data.sortOrder is int && boundedNumber(data.sortOrder, 9999) && validStatus(data.status);
-    }
     match /categories/{id} {
-      allow get: if coreReader(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreReader(resource.data.cafeId);
-      allow create: if coreManager(request.resource.data.cafeId)
-        && coreCreate(request.resource.data) && validCategory(request.resource.data);
-      allow update: if coreManager(resource.data.cafeId)
-        && coreUpdate(request.resource.data, ["name", "description", "sortOrder", "status"])
-        && validCategory(request.resource.data);
+      allow get: if coreReader(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreReader(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
     }
 
     function validMenuItem(data) {
@@ -296,39 +301,31 @@ service cloud.firestore {
         && data.status in ["active", "inactive", "out_of_stock"] && data.trackInventory is bool;
     }
     match /menuItems/{id} {
-      allow get: if coreReader(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreReader(resource.data.cafeId);
+      allow get: if coreReader(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreReader(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
       allow create: if coreManager(request.resource.data.cafeId)
+        && salesSubscription(request.resource.data.cafeId)
         && coreCreate(request.resource.data) && validMenuItem(request.resource.data);
       allow update: if coreManager(resource.data.cafeId)
+        && salesSubscription(resource.data.cafeId)
         && coreUpdate(request.resource.data, [
           "categoryId", "name", "description", "sellingPriceNpr", "estimatedCostNpr",
           "sku", "status", "imageUrl", "trackInventory"
         ]) && validMenuItem(request.resource.data);
     }
 
-    function validCustomer(data) {
-      return data.keys().hasOnly([
-          "cafeId", "userId", "name", "phoneNumber", "email", "notes", "status", "firstVisitAt", "lastVisitAt",
-          "totalVisits", "totalOrders", "totalSpentNpr", "averageOrderValueNpr", "loyaltyPoints", "createdAt", "updatedAt"
-        ])
-        && nonEmpty(data.name, 100) && optionalPhone(data) && optionalText(data, "email", 254)
-        && optionalText(data, "notes", 1000) && validStatus(data.status);
-    }
-    function emptyCustomerSummary(data) {
-      return data.get("userId", null) == null && data.get("firstVisitAt", null) == null
-        && data.get("lastVisitAt", null) == null && data.status == "active"
-        && data.totalVisits == 0 && data.totalOrders == 0 && data.totalSpentNpr == 0
-        && data.averageOrderValueNpr == 0 && data.loyaltyPoints == 0;
-    }
     match /customers/{id} {
-      allow get: if coreReader(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreReader(resource.data.cafeId);
-      allow create: if coreReader(request.resource.data.cafeId) && coreCreate(request.resource.data)
-        && validCustomer(request.resource.data) && emptyCustomerSummary(request.resource.data);
-      allow update: if coreManager(resource.data.cafeId)
-        && coreUpdate(request.resource.data, ["name", "phoneNumber", "email", "notes", "status"])
-        && validCustomer(request.resource.data);
+      allow get: if coreReader(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreReader(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
+    }
+    match /analyticsProductDays/{id} {
+      allow read, write: if false;
+    }
+    match /customerIdentityState/{id} {
+      allow read, write: if false;
+    }
+    match /customerPhoneIndex/{id} {
+      allow read, write: if false;
     }
 
     function validStaffBranches(data) {
@@ -347,14 +344,15 @@ service cloud.firestore {
       return link.cafeId == cafeId && link.userId == uid
         && link.role in ["cafe_owner", "cafe_admin", "cafe_staff"];
     }
-    function validStaff(data, checkBranches, checkLink) {
+    function validStaff(data, checkBranches, checkLink, checkEmail) {
       let uid = data.get("userId", null);
       let joinedAt = data.get("joinedAt", null);
       return data.keys().hasOnly([
           "cafeId", "userId", "displayName", "phoneNumber", "email", "jobTitle", "employmentStatus",
           "defaultBranchId", "branchIds", "joinedAt", "avatarUrl", "createdAt", "updatedAt"
         ])
-        && nonEmpty(data.displayName, 100) && optionalPhone(data) && optionalText(data, "email", 254)
+        && nonEmpty(data.displayName, 100) && optionalPhone(data)
+        && (checkEmail ? optionalEmail(data, "email") : optionalText(data, "email", 254))
         && optionalText(data, "jobTitle", 100) && validStatus(data.employmentStatus)
         && (joinedAt == null || joinedAt is timestamp) && optionalMedia(data, "avatarUrl")
         && (!checkBranches || validStaffBranches(data))
@@ -364,21 +362,22 @@ service cloud.firestore {
       allow get: if coreManager(resource.data.cafeId);
       allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
       allow create: if coreManager(request.resource.data.cafeId)
-        && coreCreate(request.resource.data) && validStaff(request.resource.data, true, true);
+        && coreCreate(request.resource.data) && validStaff(request.resource.data, true, true, true);
       allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
           "userId", "displayName", "phoneNumber", "email", "jobTitle", "employmentStatus",
           "defaultBranchId", "branchIds", "joinedAt", "avatarUrl"
         ]) && validStaff(
           request.resource.data,
           request.resource.data.diff(resource.data).affectedKeys().hasAny(["defaultBranchId", "branchIds"]),
-          request.resource.data.diff(resource.data).affectedKeys().hasAny(["userId"])
+          request.resource.data.diff(resource.data).affectedKeys().hasAny(["userId"]),
+          request.resource.data.diff(resource.data).affectedKeys().hasAny(["email"])
         );
     }
 
     // Expenses and inventory movements are written with their rollups by the server.
     match /expenses/{id} {
-      allow get: if coreManager(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow get: if coreManager(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
     }
 
     function validInventoryItem(data) {
@@ -391,23 +390,24 @@ service cloud.firestore {
         && validStatus(data.status);
     }
     match /inventoryItems/{id} {
-      allow get: if coreManager(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow get: if coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
       allow create: if coreManager(request.resource.data.cafeId)
+        && growthSubscription(request.resource.data.cafeId)
         && coreCreate(request.resource.data) && validInventoryItem(request.resource.data);
-      allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
+      allow update: if coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId) && coreUpdate(request.resource.data, [
           "name", "sku", "reorderLevel", "estimatedUnitCostNpr", "status"
         ]) && validInventoryItem(request.resource.data);
     }
 
     match /cafes/{cafeId}/branchInventory/{branchId}/items/{itemId} {
-      allow get: if coreManager(cafeId) && branchBelongs(cafeId, branchId);
-      allow list: if boundedCoreList() && coreManager(cafeId) && branchBelongs(cafeId, branchId);
+      allow get: if coreManager(cafeId) && growthSubscription(cafeId) && branchBelongs(cafeId, branchId);
+      allow list: if boundedCoreList() && coreManager(cafeId) && growthSubscription(cafeId) && branchBelongs(cafeId, branchId);
     }
 
     match /inventoryTransactions/{id} {
-      allow get: if coreManager(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
+      allow get: if coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
     }
 
     // Mirror the feature map in src/config/analytics.ts and preserve owner-only profit access.

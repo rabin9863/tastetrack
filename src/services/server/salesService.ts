@@ -1,16 +1,17 @@
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { BILLS_COLLECTION, ORDERS_COLLECTION } from "@/constants/firestore";
 import { applyCheckoutAnalytics, prepareCheckoutAnalytics } from "@/services/server/analytics/checkout";
+import { customerSaleSummary } from "@/services/server/customerSaleSummary";
 import { analyticsEvent } from "@/services/server/analytics/records";
 import { authorizeSale, salesId, SalesRequestError } from "@/services/server/salesAccess";
-import { commitStockChanges, prepareStockChanges, prepareStockRestorations, readRecipeDeductions } from "@/services/server/salesInventory";
+import { commitStockChanges, prepareStockChanges, prepareStockRestorations, recipeDeductions } from "@/services/server/salesInventory";
 import {
   dailySalesCounter, draftMatchesSaved, operationId, orderRevision, parseOrderDraft, readSaleItems, readSalesCustomer,
   readSaleStaff, salesRequestHash,
 } from "@/services/server/salesRecords";
 import { readOccupiedTable, releaseTable } from "@/services/server/tableService";
 import { paymentMethods, type CheckoutInput, type CheckoutResult, type Order, type SaleDiscount } from "@/types/sales";
-import { calculateSale, divideRounded, nprToPaisa } from "@/utils/saleMath";
+import { calculateSale, nprToPaisa } from "@/utils/saleMath";
 
 function parseDiscount(discount: CheckoutInput["discount"]): SaleDiscount | null {
   if (discount === null) return null;
@@ -41,7 +42,7 @@ export function parseCheckout(body: unknown): CheckoutInput {
 }
 
 export async function checkout(db: Firestore, uid: string, input: CheckoutInput): Promise<CheckoutResult> {
-  const { cafeId, branchId, checkoutId, customerId, discount, orderType, paymentMethod, notes, openOrder } = input;
+  const { cafeId, branchId, checkoutId, discount, orderType, paymentMethod, notes, openOrder } = input;
   const startedAt = new Date();
   const counter = dailySalesCounter(db, cafeId, branchId, startedAt);
   const orderRef = db.collection(ORDERS_COLLECTION).doc(openOrder?.id ?? checkoutId);
@@ -65,7 +66,11 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
       if (active?.cafeId !== cafeId || active.branchId !== branchId || active.status !== "open" || active.paymentStatus !== "unpaid") {
         throw new SalesRequestError("This order is no longer open in this branch.", 409);
       }
-      if (active.revision !== openOrder.revision || !draftMatchesSaved(input, active)) {
+      const [submitted, saved] = input.customerId !== active.customerId ? await Promise.all([
+        readSalesCustomer(transaction, db, input), readSalesCustomer(transaction, db, { ...input, customerId: active.customerId }),
+      ]) : [null, null];
+      const sameCustomer = input.customerId === active.customerId || (submitted !== null && submitted.ref.id === saved?.ref.id);
+      if (active.revision !== openOrder.revision || !sameCustomer || !draftMatchesSaved({ ...input, customerId: active.customerId }, active)) {
         throw new SalesRequestError("Reload or save the latest order before checking out.", 409);
       }
     } else if (active || orderType === "dine_in") {
@@ -89,7 +94,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
     const customerRef = customerRecord?.ref;
     const totals = calculateSale(orderedItems, discount);
     const items = orderedItems.map(({ item }) => item);
-    const deductions = await readRecipeDeductions(transaction, db, cafeId, orderedItems);
+    const deductions = recipeDeductions(cafeId, orderedItems);
     const stock = await prepareStockChanges(transaction, db, input, deductions);
     const current = counterRecord.data();
     const sequence = (current?.sequence ?? 0) + 1;
@@ -98,7 +103,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
     const billNumber = counter.number("BILL", sequence);
     const timestamp = FieldValue.serverTimestamp();
     const shared = {
-      cafeId, branchId, cafeName, branchName, orderNumber, orderType, customerId, customerName: customer?.name ?? null,
+      cafeId, branchId, cafeName, branchName, orderNumber, orderType, customerId: customerRef?.id ?? null, customerName: customer?.name ?? null,
       tableId, tableName: table?.table.name ?? null, items,
       itemQuantity: items.reduce((quantity, item) => quantity + item.quantity, 0), ...totals, paymentStatus: "paid", paymentMethod,
     };
@@ -123,20 +128,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
       occurredAt: paidAt, createdAt: timestamp });
     applyCheckoutAnalytics(transaction, db, analytics);
     releaseTable(transaction, table);
-    if (customer && customerRef) {
-      const totalOrders = (customer.totalOrders ?? 0) + 1;
-      const totalVisits = (customer.totalVisits ?? 0) + 1;
-      const spent = nprToPaisa(customer.totalSpentNpr ?? 0) + nprToPaisa(totals.totalNpr);
-      if (!Number.isSafeInteger(spent * 2) || !Number.isSafeInteger(totalOrders) || totalOrders < 1
-        || !Number.isSafeInteger(totalVisits) || totalVisits < 1) {
-        throw new SalesRequestError("This customer’s order summary needs to be corrected first.", 409);
-      }
-      transaction.update(customerRef, {
-        totalOrders, totalVisits, totalSpentNpr: spent / 100,
-        averageOrderValueNpr: divideRounded(BigInt(spent), totalOrders) / 100,
-        firstVisitAt: customer.firstVisitAt ?? timestamp, lastVisitAt: timestamp, updatedAt: timestamp,
-      });
-    }
+    if (customer && customerRef) transaction.update(customerRef, customerSaleSummary(customer, totals.totalNpr));
     commitStockChanges(transaction, db, input, stock, { orderId: orderRef.id, orderNumber, uid, type: "usage", occurredAt: paidAt });
     return { orderId: orderRef.id, billId: billRef.id, billNumber, totalNpr: totals.totalNpr };
   });

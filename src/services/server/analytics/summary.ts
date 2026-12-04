@@ -1,4 +1,5 @@
 import { AggregateField, type Firestore } from "firebase-admin/firestore";
+import { readCustomerCohort } from "./customerCohort";
 import { analyticsCollections } from "@/config/analytics";
 import { authorizeAnalyticsRead, salesId, SalesRequestError } from "@/services/server/salesAccess";
 
@@ -18,15 +19,9 @@ export async function readAnalyticsSummary(db: Firestore, uid: string, body: unk
         }));
         return totals.data();
       }
-      const [totals, returning] = await Promise.all([
-        transaction.get(scoped.orderBy("totalSpentPaisa", "desc").orderBy("totalVisits", "desc").aggregate({
-          customerCount: AggregateField.count(), totalSpentPaisa: AggregateField.sum("totalSpentPaisa"),
-          visits: AggregateField.sum("totalVisits"),
-        })),
-        transaction.get(scoped.where("totalOrders", ">=", 2).orderBy("totalOrders", "desc").count()),
-      ]);
-      return { ...totals.data(), returningCount: returning.data().count };
+      return await readCustomerCohort(transaction, db, cafeId, branchId);
     } catch (error) {
+      if (error instanceof SalesRequestError) throw error;
       if (error && typeof error === "object" && "code" in error && error.code === 9) {
         throw new SalesRequestError("The analytics index is missing or still building. Retry once it is ready.", 409);
       }

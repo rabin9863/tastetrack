@@ -2,8 +2,8 @@ import { FieldValue, Timestamp, type Firestore, type Transaction } from "firebas
 import type { AnalyticsScope } from "@/types/analytics";
 import type { Bill, OrderItemSnapshot, SaleDiscount } from "@/types/sales";
 import { nepalBusinessPeriod } from "@/utils/nepalDate";
-import { nprToPaisa } from "@/utils/saleMath";
-import { aggregateDocument, eventTimeBounds, increments, profitPeriods, zeroProfitMetrics } from "./records";
+import { allocateDiscount, nprToPaisa } from "@/utils/saleMath";
+import { aggregateDocument, eventTimeBounds, increments, productDayDocument, profitPeriods, zeroProfitMetrics } from "./records";
 
 type CheckoutEvent = AnalyticsScope & Pick<Bill, "customerId" | "staffProfileId" | "items" | "itemQuantity"
   | "orderType" | "paymentMethod" | "subtotalNpr" | "discountNpr" | "totalNpr" | "issuedByUserId"> & {
@@ -11,16 +11,12 @@ type CheckoutEvent = AnalyticsScope & Pick<Bill, "customerId" | "staffProfileId"
   recordedAt: Date;
 };
 
-function productDeltas(items: OrderItemSnapshot[], subtotalPaisa: number, discountPaisa: number) {
-  let runningSubtotal = BigInt(0);
-  let allocated = 0;
-  return items.map((item) => {
-    const gross = nprToPaisa(item.lineSubtotalNpr);
-    runningSubtotal += BigInt(gross);
-    // Differences of cumulative shares allocate every paisa without making any line negative.
-    const share = subtotalPaisa ? Number(runningSubtotal * BigInt(discountPaisa) / BigInt(subtotalPaisa)) : 0;
-    const discount = share - allocated;
-    allocated = share;
+export function productDeltas(items: OrderItemSnapshot[], subtotalPaisa: number, discountPaisa: number) {
+  const grosses = items.map((item) => nprToPaisa(item.lineSubtotalNpr));
+  const discounts = allocateDiscount(grosses, subtotalPaisa, discountPaisa);
+  return items.map((item, index) => {
+    const gross = grosses[index];
+    const discount = item.discountAllocatedNpr == null ? discounts[index] : nprToPaisa(item.discountAllocatedNpr);
     const cost = item.estimatedUnitCostNpr == null ? 0 : nprToPaisa(item.estimatedUnitCostNpr) * item.quantity;
     return { item, discount, revenue: gross - discount, cost, unknownCost: item.estimatedUnitCostNpr == null ? item.quantity : 0 };
   });
@@ -35,7 +31,8 @@ export async function prepareCheckoutAnalytics(transaction: Transaction, db: Fir
   const customer = customerId ? aggregateDocument(db, "customers", scope, customerId) : null;
   const staff = staffProfileId ? aggregateDocument(db, "staff", scope, staffProfileId) : null;
   const productRefs = event.items.map(({ menuItemId }) => aggregateDocument(db, "products", scope, menuItemId));
-  const snapshots = await transaction.getAll(daily, monthly, ...productRefs, ...(customer ? [customer] : []), ...(staff ? [staff] : []));
+  const uniqueProducts = [...new Map(productRefs.map((ref) => [ref.id, ref])).values()];
+  const snapshots = await transaction.getAll(daily, monthly, ...uniqueProducts, ...(customer ? [customer] : []), ...(staff ? [staff] : []));
   const previous = new Map(snapshots.map((snapshot) => [snapshot.ref.path, snapshot.data()]));
   return { event, scope, period, daily, monthly, customer, staff, productRefs, previous };
 }
@@ -82,21 +79,30 @@ export function applyCheckoutAnalytics(
       }),
     }, { merge: true });
   }
+  const countedProducts = new Set<string>();
   for (const [index, line] of productSales.entries()) {
     const ref = productRefs[index];
     const prior = previous.get(ref.path);
     const time = eventTimeBounds(timestamp, prior?.firstSoldAt, prior?.lastSoldAt);
     const latest = time.last === timestamp;
+    const deltas = {
+      units: line.item.quantity, revenuePaisa: line.revenue, costPaisa: line.cost, unknownCostUnits: line.unknownCost,
+    };
+    transaction.set(productDayDocument(db, scope, period.businessDate, line.item.menuItemId), {
+      ...scope, businessDate: period.businessDate, menuItemId: line.item.menuItemId, name: line.item.name,
+      ...increments(deltas), updatedAt,
+    }, { merge: true });
     transaction.set(ref, {
       ...scope, menuItemId: line.item.menuItemId,
       categoryId: latest ? line.item.categoryId : prior?.categoryId ?? null,
       nameSnapshot: latest ? line.item.name : prior?.nameSnapshot ?? line.item.name,
       ...increments({
-        unitsSold: line.item.quantity, orderCount: 1, revenuePaisa: line.revenue, discountAllocatedPaisa: line.discount,
+        unitsSold: line.item.quantity, orderCount: countedProducts.has(ref.id) ? 0 : 1, revenuePaisa: line.revenue, discountAllocatedPaisa: line.discount,
         estimatedCostPaisa: line.cost, estimatedProfitPaisa: line.revenue - line.cost, unknownCostUnits: line.unknownCost,
       }),
       firstSoldAt: time.first, lastSoldAt: time.last, createdAt: prior?.createdAt ?? timestamp, updatedAt,
     }, { merge: true });
+    countedProducts.add(ref.id);
   }
   if (customer) {
     const prior = previous.get(customer.path);

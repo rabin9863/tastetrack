@@ -87,7 +87,7 @@ export default function ExpensesPage() {
             <Button size="sm" variant="ghost" className="text-red-700" onClick={() => openEditor({ action: "delete", expense: row })}>Delete</Button>
           </div> },
         ]} />
-      {user && editor?.action === "delete" && <OperationEditor title="Delete expense" submitLabel="Delete expense"
+      {user && editor?.action === "delete" && <OperationEditor title="Delete expense" submitLabel="Delete expense" destructive
         description={`Remove “${editor.expense.description}” from the expense ledger and its analytics totals?`}
         onClose={() => setEditor(null)} onSuccess={() => { setNotice("Expense deleted."); list.refresh(true); }}
         onSave={() => deleteExpense(cafeId, editor.expense.id, user.uid, mutationId.current ??= crypto.randomUUID())} />}

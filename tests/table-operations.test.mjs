@@ -21,7 +21,7 @@ if (!/^127[.]0[.]0[.]1:\d+$/.test(authHost ?? "") || !/^127[.]0[.]0[.]1:\d+$/.te
 const app = initializeAdminApp({ projectId });
 const db = adminFirestore(app);
 const suffix = randomUUID().slice(0, 8);
-const ids = Object.fromEntries(["cafe", "branch", "annex", "other", "latte", "cake", "milk", "customer", "category", "one", "two", "annexTable", "otherTable"]
+const ids = Object.fromEntries(["cafe", "branch", "annex", "counters", "other", "latte", "cake", "milk", "customer", "category", "one", "two", "annexTable", "otherTable"]
   .map((name) => [name, `tables-test-${suffix}-${name}`]));
 const password = "Tables-Test-427!";
 const date = new Date();
@@ -77,9 +77,45 @@ const checkoutInput = (openOrder, revision, changes = {}) => ({
 });
 const tableFields = (name, sortOrder = 0) => ({ name, code: null, capacity: null, sortOrder });
 
+test("table identities are unique per branch and category names are unique per cafe", async () => {
+  // Uses its own branch so these randomly-identified tables never appear on the main branch floor.
+  const counterScope = { cafeId: ids.cafe, branchId: ids.counters };
+  const twin = (name, code, scope = counterScope) => send("owner", "/api/tables",
+    tableMutation(randomUUID(), "create", { ...tableFields(name), code }, scope));
+  const attempts = await Promise.all([twin("Counter", "C1"), twin(" Counter ", "C2")]);
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409], JSON.stringify(attempts));
+  const winningCode = attempts[0].status === 200 ? "C1" : "C2";
+  assert.equal((await twin("Counter 2", ` ${winningCode} `)).status, 409);
+  assert.equal((await twin("Counter", winningCode, { ...cafeScope, branchId: ids.annex })).status, 200);
+
+  const category = (name, who = "owner", cafeId = ids.cafe) => send(who, "/api/menu/category",
+    { cafeId, id: randomUUID(), action: "create", fields: { name, status: "active", sortOrder: 0 } });
+  const categories = await Promise.all([category("Drinks"), category(" Drinks ")]);
+  assert.deepEqual(categories.map(({ status }) => status).sort(), [200, 409], JSON.stringify(categories));
+  assert.equal((await category("Drinks", "other", ids.other)).status, 200);
+  assert.equal((await category("Denied", "staff")).status, 403);
+  assert.equal((await category("   ")).status, 400);
+  await assert.rejects(setDoc(doc(accounts.owner.firestore, "categories", randomUUID()), { cafeId: ids.cafe }),
+    { code: "permission-denied" });
+});
+
+test("server rejects invalid quantities, negative expenses and Starter stock movements", async () => {
+  const badOrder = openInput(null, { items: [{ menuItemId: ids.latte, quantity: 0, unitPriceNpr: 150.25 }] });
+  assert.equal((await send("owner", "/api/sales/open", badOrder)).status, 400);
+  assert.equal((await send("owner", "/api/expenses", { cafeId: ids.cafe, id: randomUUID(),
+    action: "create", mutationId: randomUUID(),
+    input: { description: "Milk", date: "2025-01-01", amountNpr: -1, category: "ingredients" },
+  })).status, 400);
+  assert.equal((await send("owner", "/api/inventory", { ...cafeScope, inventoryItemId: ids.milk,
+    action: "record", mutationId: randomUUID(), movement: { type: "purchase", quantity: 1 },
+  })).status, 403);
+  await assert.rejects(getDocFromServer(doc(accounts.owner.firestore, "inventoryItems", ids.milk)),
+    { code: "permission-denied" });
+});
+
 before(async () => {
   const [owner, staff, admin, other, shopper] = await Promise.all([
-    signIn("owner", ids.cafe, "cafe_owner", [ids.branch, ids.annex]),
+    signIn("owner", ids.cafe, "cafe_owner", [ids.branch, ids.annex, ids.counters]),
     signIn("staff", ids.cafe, "cafe_staff", [ids.branch]),
     signIn("admin", ids.cafe, "cafe_admin", [ids.branch]),
     signIn("other", ids.other, "cafe_owner", [ids.other]),
@@ -91,7 +127,7 @@ before(async () => {
     batch.set(db.doc(`cafes/${id}`), { name: "Table test cafe", ownerUserId: profile.uid, status: "active" });
     batch.set(db.doc(`subscriptions/${id}`), { cafeId: id, planId: "starter", status: "active", startDate: date });
   }
-  for (const [id, cafeId] of [[ids.branch, ids.cafe], [ids.annex, ids.cafe], [ids.other, ids.other]]) {
+  for (const [id, cafeId] of [[ids.branch, ids.cafe], [ids.annex, ids.cafe], [ids.counters, ids.cafe], [ids.other, ids.other]]) {
     batch.set(db.doc(`branches/${id}`), { name: id, cafeId, status: "active" });
   }
   for (const [id, name, price] of [[ids.latte, "Latte", 150.25], [ids.cake, "Cake", 110.5]]) {

@@ -1,5 +1,5 @@
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
-import { ANALYTICS_EVENTS, analyticsCollections, type AnalyticsKind } from "@/config/analytics";
+import { ANALYTICS_EVENTS, ANALYTICS_PRODUCT_DAYS, analyticsCollections, type AnalyticsKind } from "@/config/analytics";
 import type { AnalyticsScope } from "@/types/analytics";
 import { nepalBusinessPeriod } from "@/utils/nepalDate";
 
@@ -11,7 +11,11 @@ export function aggregateDocument(db: Firestore, kind: AnalyticsKind, scope: Ana
   return db.collection(analyticsCollections[kind]).doc(key(scope.cafeId, scope.branchId, ...dimension));
 }
 
-export function analyticsEvent(db: Firestore, cafeId: string, kind: "checkout" | "expense", eventId: string) {
+export function productDayDocument(db: Firestore, scope: AnalyticsScope, businessDate: string, menuItemId: string) {
+  return db.collection(ANALYTICS_PRODUCT_DAYS).doc(key(scope.cafeId, scope.branchId, businessDate, menuItemId));
+}
+
+export function analyticsEvent(db: Firestore, cafeId: string, kind: "checkout" | "expense" | "import", eventId: string) {
   return db.collection(ANALYTICS_EVENTS).doc(key(cafeId, kind, eventId));
 }
 

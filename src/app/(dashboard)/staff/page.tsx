@@ -81,7 +81,11 @@ export default function StaffPage() {
         staff={editor.type === "edit" ? editor.staff : undefined} branches={branches} onClose={() => setEditor(null)} onSuccess={saved} />}
       {editor?.type === "status" && <OperationEditor
         title={editor.staff.employmentStatus === "active" ? "Deactivate staff record" : "Activate staff record"}
-        description={editor.staff.displayName} onClose={() => setEditor(null)} onSuccess={saved}
+        description={editor.staff.employmentStatus === "active"
+          ? `${editor.staff.displayName} will be marked inactive. Sign-in access is managed through the cafe membership.` : editor.staff.displayName}
+        destructive={editor.staff.employmentStatus === "active"}
+        submitLabel={editor.staff.employmentStatus === "active" ? "Deactivate" : "Activate"}
+        onClose={() => setEditor(null)} onSuccess={saved}
         onSave={async () => setStaffStatus(cafeId, editor.staff.id, editor.staff.employmentStatus === "active" ? "inactive" : "active")} />}
     </>
   );

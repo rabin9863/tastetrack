@@ -1,29 +1,34 @@
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
+import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { USERS_COLLECTION } from "@/constants/firestore";
-import { auth, db, isFirebaseConfigured } from "@/lib/firebase/config";
-
-const firebaseNotConfiguredCode = "tastetrack/firebase-not-configured";
+import { auth, db } from "@/lib/firebase/config";
+import { accountEmail, accountName, loginPassword, passwordRequirements, registrationPassword } from "@/utils/authValidation";
+import { CoreValidationError, optionalPhone } from "@/utils/coreValidation";
 
 export async function signInWithEmail(email: string, password: string) {
-  if (!isFirebaseConfigured) {
-    throw new Error(firebaseNotConfiguredCode);
-  }
-
-  return signInWithEmailAndPassword(auth, email.trim(), password);
+  return signInWithEmailAndPassword(auth, accountEmail(email), loginPassword(password));
 }
 
 export async function registerWithEmail(email: string, password: string) {
-  if (!isFirebaseConfigured) throw new Error(firebaseNotConfiguredCode);
-  return createUserWithEmailAndPassword(auth, email.trim(), password);
+  return createUserWithEmailAndPassword(auth, accountEmail(email), registrationPassword(password));
+}
+
+export async function requestPasswordReset(email: string) {
+  try {
+    await sendPasswordResetEmail(auth, accountEmail(email));
+  } catch (error) {
+    if (!["auth/user-not-found", "auth/user-disabled"].includes(authErrorCode(error))) throw error;
+  }
 }
 
 export async function ensureUserProfile(user: User, displayName: string, phoneNumber: string | null) {
+  const name = accountName(displayName);
+  const phone = optionalPhone(phoneNumber);
   const profile = doc(db, USERS_COLLECTION, user.uid);
   await runTransaction(db, async (transaction) => {
     if ((await transaction.get(profile)).exists()) return;
     transaction.set(profile, {
-      uid: user.uid, email: user.email, displayName: displayName.trim(), phoneNumber,
+      uid: user.uid, email: user.email, displayName: name, phoneNumber: phone,
       status: "active", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     });
   });
@@ -37,23 +42,24 @@ export function getCurrentUser(): User | null {
   return auth.currentUser;
 }
 
-export function getFriendlyAuthError(error: unknown) {
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String(error.code)
-      : "";
+function authErrorCode(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+}
 
-  switch (code) {
-    case firebaseNotConfiguredCode:
-      return "Firebase is not configured for this local build. Add the public Firebase environment variables before signing in.";
+export const duplicateAccountMessage = "An account already exists with this email. Sign in instead.";
+
+export function getFriendlyAuthError(error: unknown, fallback = "We could not sign you in. Please try again.") {
+  if (error instanceof CoreValidationError) return error.message;
+  switch (authErrorCode(error)) {
     case "auth/invalid-credential":
     case "auth/user-not-found":
     case "auth/wrong-password":
-      return "The email or password you entered is incorrect.";
+      return "Email or password is incorrect.";
     case "auth/email-already-in-use":
-      return "There is already an account with this email. Sign in to continue.";
+      return duplicateAccountMessage;
     case "auth/weak-password":
-      return "Choose a password that meets the minimum length.";
+    case "auth/password-does-not-meet-requirements":
+      return passwordRequirements;
     case "auth/user-disabled":
       return "Your account is disabled. Contact your administrator.";
     case "permission-denied":
@@ -67,6 +73,6 @@ export function getFriendlyAuthError(error: unknown) {
     case "auth/network-request-failed":
       return "Network error. Check your connection and try again.";
     default:
-      return "We could not sign you in. Please try again.";
+      return fallback;
   }
 }

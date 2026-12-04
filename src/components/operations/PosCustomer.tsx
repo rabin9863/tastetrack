@@ -6,7 +6,7 @@ import { fieldText, TextField } from "@/components/operations/Fields";
 import { OperationDialog, OperationEditor } from "@/components/operations/OperationEditor";
 import { Button } from "@/components/ui/Button";
 import { createCustomer, findCustomerByPhone } from "@/services/customerService";
-import { salesReadError } from "@/services/sales";
+import { coreErrorMessage } from "@/utils/coreValidation";
 import type { Customer } from "@/types/coreDomain";
 
 export type PosCustomerSelection = Pick<Customer, "id" | "name">;
@@ -16,12 +16,14 @@ export function PosCustomer({
 }: {
   cafeId: string; customer: PosCustomerSelection | null; onChange: (value: PosCustomerSelection | null) => void; canCreate: boolean;
 }) {
-  const [mode, setMode] = useState<"lookup" | "create" | null>(null);
+  const [mode, setMode] = useState<"lookup" | "create" | "existing" | null>(null);
+  const [existing, setExisting] = useState<Awaited<ReturnType<typeof createCustomer>> | null>(null);
   const [phone, setPhone] = useState("");
   const [matches, setMatches] = useState<Customer[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const searching = useRef(false);
+  const customerId = useRef("");
 
   async function lookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,7 +36,7 @@ export function PosCustomer({
       const result = await findCustomerByPhone(cafeId, phone, "active");
       setMatches(result.rows);
     } catch (error) {
-      setError(salesReadError(error, "Customer lookup failed. Check the number and try again."));
+      setError(coreErrorMessage(error));
     } finally {
       setBusy(false);
       searching.current = false;
@@ -72,19 +74,35 @@ export function PosCustomer({
             </ul>}
             <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-4">
               <Button variant="outline" disabled={busy} onClick={() => { onChange(null); setMode(null); }}>Use walk-in</Button>
-              {canCreate && <Button variant="outline" disabled={busy} onClick={() => setMode("create")}>
+              {canCreate && <Button variant="outline" disabled={busy} onClick={() => {
+                customerId.current = crypto.randomUUID();
+                setMode("create");
+              }}>
                 <UserRoundPlus className="size-4" /> Add New Customer
               </Button>}
             </div>
           </div>
         </OperationDialog>
       )}
+      {mode === "existing" && existing && <OperationDialog title="Customer already exists for this cafe." onClose={() => setMode(null)}>
+        <div className="space-y-4 p-5 sm:p-7">
+          <p className="text-sm">{existing.name} · {existing.phoneNumber}</p>
+          {existing.status === "inactive" && <p className="text-sm text-slate-600">A cafe owner or admin can reactivate this profile from Customers.</p>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setMode(null)}>Close</Button>
+            {existing.status === "active" && <Button onClick={() => { onChange(existing); setMode(null); }}>Use Existing Customer</Button>}
+          </div>
+        </div>
+      </OperationDialog>}
       {mode === "create" && canCreate && (
-        <OperationEditor title="Add new customer" submitLabel="Add and select" onClose={() => setMode(null)} onSuccess={() => setPhone("")}
+        <OperationEditor title="Add new customer" submitLabel="Add and select" onClose={() => setMode((current) => current === "create" ? null : current)} onSuccess={() => setPhone("")}
           onSave={async (form) => {
             const name = fieldText(form, "name").trim();
-            const record = await createCustomer(cafeId, { name, phoneNumber: fieldText(form, "phone"), email: fieldText(form, "email") });
-            onChange({ id: record.id, name });
+            const record = await createCustomer(cafeId, { name, phoneNumber: fieldText(form, "phone"), email: fieldText(form, "email") }, customerId.current);
+            if (record.existing) {
+              setExisting(record);
+              setMode("existing");
+            } else onChange({ id: record.id, name: record.name });
           }}>
           <TextField label="Customer name" name="name" required maxLength={100} wide />
           <TextField label="Nepal mobile number" name="phone" type="tel" defaultValue={phone} />

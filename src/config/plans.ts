@@ -23,6 +23,7 @@ export const featureGroups = {
   },
   "Advanced analytics": {
     rfmAnalysis: "RFM analysis",
+    menuEngineering: "Menu engineering",
     customerLifetimeValue: "Customer lifetime value",
     advancedInventory: "Advanced inventory",
     forecasting: "Forecasting",
@@ -60,7 +61,7 @@ const growthFeatures: readonly PlanFeature[] = [
   "staffAnalytics", "reviewAnalytics", "historicalImport", "advancedReports",
 ];
 const proFeatures: readonly PlanFeature[] = [
-  ...growthFeatures, "ambienceAnalytics", "rfmAnalysis", "customerLifetimeValue",
+  ...growthFeatures, "ambienceAnalytics", "rfmAnalysis", "menuEngineering", "customerLifetimeValue",
   "advancedInventory", "forecasting",
 ];
 

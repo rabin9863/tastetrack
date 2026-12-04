@@ -14,13 +14,14 @@ interface TopbarProps {
   role: UserRole;
   onMenuClick: () => void;
   onSignOut?: () => void;
+  demo?: boolean;
 }
 
-export function Topbar({ role, onMenuClick, onSignOut }: TopbarProps) {
+export function Topbar({ role, onMenuClick, onSignOut, demo }: TopbarProps) {
   const pathname = usePathname();
   const { profile, user, memberships, selectCafe } = useAuth();
   const workspace = useCafeWorkspace();
-  const name = profile?.displayName || user?.email || ROLE_LABELS[role];
+  const name = demo ? ROLE_LABELS[role] : profile?.displayName || user?.email || ROLE_LABELS[role];
   const items = getNavigationForRole(role).flatMap((section) => section.items);
   const title = items.find((item) => item.href === pathname)?.title
     ?? items.filter((item) => pathname.startsWith(`${item.href}/`)).sort((a, b) => b.href.length - a.href.length)[0]?.title
@@ -65,7 +66,7 @@ export function Topbar({ role, onMenuClick, onSignOut }: TopbarProps) {
           </summary>
           <div className="absolute right-0 z-10 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
             <p className="truncate text-sm font-semibold">{name}</p>
-            {user?.email && <p className="truncate text-xs text-slate-600">{user.email}</p>}
+            {!demo && user?.email && <p className="truncate text-xs text-slate-600">{user.email}</p>}
             {onSignOut && <button type="button" onClick={onSignOut} className="mt-2 flex w-full items-center gap-2 rounded-md py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50">
               <LogOut className="ml-2 size-4" aria-hidden="true" /> Sign out
             </button>}

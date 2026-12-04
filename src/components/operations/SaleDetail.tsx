@@ -31,9 +31,9 @@ function LineItems({ items }: { items: OrderItemSnapshot[] }) {
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
-        {items.map((item) => (
-          <tr key={item.menuItemId}>
-            <th scope="row" className="break-words px-3 py-3 font-medium text-slate-950">{item.name}</th>
+        {items.map((item, index) => (
+          <tr key={`${item.menuItemId}-${index}`}>
+            <th scope="row" className="break-words px-3 py-3 font-medium text-slate-950">{item.name}{item.categoryNameSnapshot && <span className="block text-xs font-normal text-slate-600">{item.categoryNameSnapshot}</span>}</th>
             <td className="px-3 py-3 text-right tabular-nums">{item.quantity}</td>
             <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">{formatSaleNpr(item.unitPriceNpr)}</td>
             <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">{formatSaleNpr(item.lineTotalNpr)}</td>
@@ -96,7 +96,8 @@ function Receipt({ bill, print }: { bill: Bill; print: boolean }) {
           {bill.tableName && <DetailValue label="Table">{bill.tableName}</DetailValue>}
           {bill.customerName && <DetailValue label="Customer">{bill.customerName}</DetailValue>}
           <DetailValue label="Payment method">{paymentMethods[bill.paymentMethod]}</DetailValue>
-          <DetailValue label="Issued by">{bill.staffName}</DetailValue>
+          {bill.staffName && <DetailValue label="Issued by">{bill.staffName}</DetailValue>}
+          {bill.source === "import" && <DetailValue label="Source">Historical import</DetailValue>}
         </dl>
         <div className="overflow-x-auto"><LineItems items={bill.items} /></div>
         <SaleTotals sale={bill} />
@@ -124,7 +125,8 @@ function OrderDocument({ order, refresh }: { order: Order; refresh: () => void }
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <DetailValue label="Status"><OrderStatusBadge status={order.status} /></DetailValue>
           <DetailValue label="Customer">{order.customerName ?? "Walk-in Customer"}</DetailValue>
-          <DetailValue label="Staff">{order.staffName}</DetailValue>
+          <DetailValue label="Staff">{order.staffName || "—"}</DetailValue>
+          {order.source === "import" && <DetailValue label="Source">Historical import</DetailValue>}
           <DetailValue label="Order type">{orderTypes[order.orderType]}</DetailValue>
           {order.tableName && <DetailValue label="Table">{order.tableName}</DetailValue>}
           <DetailValue label="Payment status"><span className="capitalize">{order.paymentStatus}</span></DetailValue>
@@ -140,10 +142,9 @@ function OrderDocument({ order, refresh }: { order: Order; refresh: () => void }
         <div className="ml-auto max-w-md"><SaleTotals sale={order} /></div>
         {paid && hasPermission(role, "orders:cancel") && <p className="text-sm text-slate-600">Refund workflow not implemented.</p>}
       </section>
-      {cancelling && user && <OperationEditor title="Cancel unpaid order" description={order.status === "open"
-        ? order.tableId ? "The table will become available for a new order." : "This order will leave the open takeaway list."
-        : "Any stock deducted for this order will be restored."}
-        submitLabel="Cancel order" onClose={() => setCancelling(false)} onSuccess={refresh}
+      {cancelling && user && <OperationEditor title="Cancel this order?"
+        description={`The order will be marked cancelled.${order.status === "open" && order.tableId ? " The table will become available." : ""}${order.status !== "open" ? " Any stock deducted for this order will be restored." : ""} This action cannot be undone.`}
+        destructive cancelLabel="Keep Order" submitLabel="Cancel Order" onClose={() => setCancelling(false)} onSuccess={refresh}
         onSave={async () => {
           try {
             await submitOrderCancellation(user, order);

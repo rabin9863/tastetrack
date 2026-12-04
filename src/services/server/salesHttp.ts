@@ -8,8 +8,8 @@ const rejectedTokens = new Set([
   "auth/invalid-id-token", "auth/user-disabled", "auth/user-not-found",
 ]);
 
-export async function handleSalesRequest<T>(
-  request: Request, operation: (db: Firestore, uid: string, body: unknown) => Promise<T>,
+export async function handleAuthorizedRequest<T>(
+  request: Request, operation: (db: Firestore, uid: string, request: Request) => Promise<T>,
 ) {
   try {
     const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
@@ -19,14 +19,22 @@ export async function handleSalesRequest<T>(
       if (!error || typeof error !== "object" || !("code" in error) || !rejectedTokens.has(String(error.code))) throw error;
       throw new SalesRequestError("Your sign-in has expired. Sign in again and retry.", 401);
     });
-    const body: unknown = await request.json().catch(() => {
-      throw new SalesRequestError("The sales request could not be read.");
-    });
-    return Response.json(await operation(firestore, actor.uid, body));
+    return Response.json(await operation(firestore, actor.uid, request), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof SalesRequestError) return Response.json({ message: error.message }, { status: error.status });
     if (error instanceof CoreValidationError) return Response.json({ message: error.message }, { status: 400 });
-    console.error("TasteTrack sales transaction", error);
+    console.error("TasteTrack authenticated service", error);
     return Response.json({ message: "The change could not be confirmed. Retry the same action to check its result." }, { status: 503 });
   }
+}
+
+export function handleSalesRequest<T>(
+  request: Request, operation: (db: Firestore, uid: string, body: unknown) => Promise<T>,
+) {
+  return handleAuthorizedRequest(request, async (db, uid) => {
+    const body: unknown = await request.json().catch(() => {
+      throw new SalesRequestError("The request could not be read.");
+    });
+    return operation(db, uid, body);
+  });
 }

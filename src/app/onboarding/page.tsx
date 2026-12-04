@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, Check, CreditCard } from "lucide-react";
 import { AccountState } from "@/components/auth/AccountState";
 import { AuthLoadingState } from "@/components/auth/AuthLoadingState";
+import { AuthField } from "@/components/auth/AuthField";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { getRoleConfig } from "@/config/roles";
 import { formatPlanPrice, plans, publicPlans, trialDays } from "@/config/plans";
 import { useAuth } from "@/providers/AuthProvider";
-import { DEFAULT_BRANCH_NAME, onboardCafe, type CafeDraft } from "@/services/cafeService";
+import { cafeOnboardingName, DEFAULT_BRANCH_NAME, onboardCafe, type CafeDraft } from "@/services/cafeService";
+import { coreErrorMessage, optionalEmail, optionalPhone } from "@/utils/coreValidation";
 
 const steps = ["Account", "Cafe details", "Business setup", "Choose a plan", "Review"];
 const provinces = ["Koshi", "Madhesh", "Bagmati", "Gandaki", "Lumbini", "Karnali", "Sudurpashchim"];
@@ -28,6 +30,8 @@ export default function OnboardingPage() {
   const [draft, setDraft] = useState(initialDraft);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof CafeDraft, string>>>({});
+  const creating = useRef(false);
 
   useEffect(() => {
     if (isLoading || submitting) return;
@@ -41,25 +45,39 @@ export default function OnboardingPage() {
 
   async function advance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (creating.current) return;
     setError(null);
-    if (step === 1 && draft.name.trim().length < 2) {
-      setError("Enter a cafe name with at least two characters.");
+    const errors: typeof fieldErrors = {};
+    function validate(field: keyof CafeDraft, check: (value: string) => unknown) {
+      try { check(draft[field]); } catch (error) { errors[field] = coreErrorMessage(error); }
+    }
+    if (step === 1) {
+      validate("name", (value) => cafeOnboardingName(value, "the cafe name"));
+      validate("phone", optionalPhone);
+      validate("email", optionalEmail);
+    }
+    if (step === 2) validate("primaryBranchName", (value) => cafeOnboardingName(value, "the primary branch name"));
+    setFieldErrors(errors);
+    const firstError = Object.keys(errors)[0];
+    if (firstError) {
+      (event.currentTarget.elements.namedItem(firstError) as HTMLInputElement | null)?.focus();
       return;
     }
     if (step < steps.length - 1) {
       setStep(step + 1);
       return;
     }
-    if (!user) return;
+    if (!user || accessStatus !== "no_role") return;
 
+    creating.current = true;
     setSubmitting(true);
     try {
       await onboardCafe(user.uid, draft);
       await refreshProfile();
     } catch (error) {
-      if (process.env.NODE_ENV === "development") console.warn("TasteTrack onboarding", error);
-      setError("We could not create your cafe. Check your connection and try again.");
+      setError(coreErrorMessage(error));
     } finally {
+      creating.current = false;
       setSubmitting(false);
     }
   }
@@ -75,7 +93,7 @@ export default function OnboardingPage() {
       <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:py-16">
         <h1 className="text-4xl font-semibold tracking-tight text-slate-950">Set up your cafe</h1>
         <p className="mt-3 text-sm text-slate-600">Create your workspace, primary branch, and trial subscription.</p>
-        <div className="mt-8 grid gap-5 md:grid-cols-[14rem_1fr]">
+        <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
           <ol className="flex gap-2 self-start overflow-auto rounded-2xl border border-slate-200 bg-white p-3 md:block md:space-y-1" aria-label="Setup steps">
             {steps.map((label, index) => (
               <li key={label} aria-current={index === step ? "step" : undefined} className={`flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-medium ${index === step ? "bg-red-50 text-red-800" : "text-slate-600"}`}>
@@ -84,7 +102,7 @@ export default function OnboardingPage() {
               </li>
             ))}
           </ol>
-          <form onSubmit={advance} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+          <form onSubmit={advance} noValidate aria-busy={submitting} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
             <h2 className="mb-6 text-2xl font-semibold tracking-tight">{steps[step]}</h2>
             {step === 0 && (
               <div className="flex items-center gap-4 rounded-xl bg-slate-50 p-4">
@@ -94,15 +112,12 @@ export default function OnboardingPage() {
             )}
             {step === 1 && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className={`${labelClass} sm:col-span-2`}>Cafe name (required)
-                  <Input value={draft.name} onChange={(e) => updateField("name", e.target.value)} required maxLength={100} autoComplete="organization" />
-                </label>
-                <label className={labelClass}>Cafe phone
-                  <Input value={draft.phone} onChange={(e) => updateField("phone", e.target.value)} type="tel" maxLength={30} />
-                </label>
-                <label className={labelClass}>Cafe email
-                  <Input value={draft.email} onChange={(e) => updateField("email", e.target.value)} type="email" maxLength={254} />
-                </label>
+                <div className="sm:col-span-2"><AuthField label="Cafe name (required)" name="name"
+                  value={draft.name} onChange={(e) => updateField("name", e.target.value)} required maxLength={100} autoComplete="organization" error={fieldErrors.name} /></div>
+                <AuthField label="Cafe phone" name="phone" value={draft.phone} onChange={(e) => updateField("phone", e.target.value)}
+                  type="tel" maxLength={30} error={fieldErrors.phone} />
+                <AuthField label="Cafe email" name="email" value={draft.email} onChange={(e) => updateField("email", e.target.value)}
+                  type="email" maxLength={254} error={fieldErrors.email} />
                 <label className={labelClass}>Province
                   <select className={selectClass} value={draft.province} onChange={(e) => updateField("province", e.target.value)}>
                     <option value="">Select province</option>{provinces.map((province) => <option key={province}>{province}</option>)}
@@ -127,9 +142,8 @@ export default function OnboardingPage() {
                     {["Cafe", "Bakery cafe", "Coffee shop", "Restaurant cafe", "Other"].map((type) => <option key={type}>{type}</option>)}
                   </select>
                 </label>
-                <label className={labelClass}>Primary branch name
-                  <Input value={draft.primaryBranchName} onChange={(e) => updateField("primaryBranchName", e.target.value)} placeholder={DEFAULT_BRANCH_NAME} minLength={2} maxLength={100} />
-                </label>
+                <AuthField label="Primary branch name" name="primaryBranchName" value={draft.primaryBranchName}
+                  onChange={(e) => updateField("primaryBranchName", e.target.value)} required maxLength={100} error={fieldErrors.primaryBranchName} />
               </div>
             )}
             {step === 3 && (

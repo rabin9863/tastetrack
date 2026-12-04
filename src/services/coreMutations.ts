@@ -2,7 +2,7 @@ import { auth } from "@/lib/firebase/config";
 import { postSale } from "@/services/sales";
 import { CoreValidationError } from "@/utils/coreValidation";
 
-export async function submitCoreMutation<T>(uid: string, path: "/api/expenses" | "/api/inventory", body: object) {
+export async function submitCoreMutation<T>(uid: string, path: "/api/expenses" | "/api/inventory" | "/api/customers" | "/api/customers/remediation" | "/api/menu/category" | "/api/menu/recipe", body: object) {
   const user = auth.currentUser;
   if (!user || user.uid !== uid) throw new CoreValidationError("Sign in again to continue.");
   try {

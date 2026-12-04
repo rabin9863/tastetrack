@@ -1,6 +1,6 @@
 import { Timestamp, type DocumentSnapshot, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { analyticsFeatures, analyticsPermissions, type AnalyticsKind } from "@/config/analytics";
-import { getPlan, hasPlanFeature, trialDays } from "@/config/plans";
+import { getPlan, hasPlanFeature, trialDays, type PlanFeature } from "@/config/plans";
 import { hasPermission, isCafeRole, type Permission } from "@/config/roles";
 import {
   BRANCHES_COLLECTION, CAFES_COLLECTION, CAFE_MEMBERSHIPS_COLLECTION, PLATFORM_USERS_COLLECTION,
@@ -40,7 +40,8 @@ function requireCafeAccess(records: DocumentSnapshot[], uid: string, cafeId: str
   const role = membership?.role;
   const belongs = membership?.status === "active" && membership.userId === uid && membership.cafeId === cafeId;
   const cafeOpen = cafe?.status === "active" || (cafe?.status === "pending" && cafe.ownerUserId === uid);
-  if (user?.status !== "active" || (platform?.role === "super_admin" && platform.status === "active")
+  if (user?.status !== "active" || platform?.status === "disabled"
+    || (platform?.role === "super_admin" && platform.status === "active")
     || !belongs || !isCafeRole(role) || !hasPermission(role, permission) || !cafeOpen) {
     throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
   }
@@ -49,9 +50,15 @@ function requireCafeAccess(records: DocumentSnapshot[], uid: string, cafeId: str
 }
 
 export async function authorizeCoreMutation(
-  transaction: Transaction, db: Firestore, uid: string, cafeId: string, permission: "expenses:view" | "inventory:view",
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, permission: Permission, feature: PlanFeature,
 ) {
-  requireCafeAccess(await transaction.getAll(...cafeAccessRefs(db, uid, cafeId)), uid, cafeId, permission);
+  const records = await transaction.getAll(
+    ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+  );
+  requireCafeAccess(records.slice(0, 4), uid, cafeId, permission);
+  if (!hasPlanFeature(activeSubscription(records[4], cafeId, new Date()), feature)) {
+    throw new SalesRequestError("Your subscription does not include this action.", 403);
+  }
 }
 
 export async function requireCoreBranch(transaction: Transaction, db: Firestore, cafeId: string, branchId: string, active = false) {
@@ -69,18 +76,31 @@ function activeSubscription(subscription: DocumentSnapshot, cafeId: string, now:
   return active ? getPlan(data?.planId) : null;
 }
 
+export async function authorizeImport(transaction: Transaction, db: Firestore, uid: string, cafeId: string) {
+  const records = await transaction.getAll(
+    ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+  );
+  const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, "imports:manage");
+  if (!hasPlanFeature(activeSubscription(records[4], cafeId, new Date()), "historicalImport")) {
+    throw new SalesRequestError("Historical import requires an active subscription with migration access.", 403);
+  }
+  return actor;
+}
+
 export async function authorizeAnalyticsRead(
-  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string, kind: AnalyticsKind,
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string, kind: AnalyticsKind, feature?: PlanFeature,
 ) {
   const records = await transaction.getAll(
     ...cafeAccessRefs(db, uid, cafeId), db.collection(BRANCHES_COLLECTION).doc(branchId),
     db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
   );
-  requireCafeAccess(records.slice(0, 4), uid, cafeId, analyticsPermissions[kind]);
+  const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, analyticsPermissions[kind]);
   const plan = activeSubscription(records[5], cafeId, new Date());
-  if (records[4].get("cafeId") !== cafeId || !hasPlanFeature(plan, analyticsFeatures[kind])) {
+  if (!plan || records[4].get("cafeId") !== cafeId || (actor.role === "cafe_staff" && !actor.branchIds?.includes(branchId))
+    || !hasPlanFeature(plan, analyticsFeatures[kind]) || (feature && !hasPlanFeature(plan, feature))) {
     throw new SalesRequestError("Analytics are unavailable for this branch or subscription.", 403);
   }
+  return plan;
 }
 
 export async function authorizeSale(

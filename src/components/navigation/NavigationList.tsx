@@ -12,20 +12,22 @@ import { cn } from "@/utils/cn";
 interface NavigationListProps {
   role: UserRole;
   onNavigate?: () => void;
+  demo?: boolean;
 }
 
 function isActivePath(pathname: string, href: string) {
   return pathname === href || (!["/super-admin", "/customer"].includes(href) && pathname.startsWith(`${href}/`));
 }
 
-export function NavigationList({ role, onNavigate }: NavigationListProps) {
+export function NavigationList({ role, onNavigate, demo }: NavigationListProps) {
   const pathname = usePathname();
   const workspace = useCafeWorkspace();
   const sections = getNavigationForRole(role).map((section) => ({
     ...section,
     items: section.items.filter((item) => {
       const feature = getRouteFeature(item.href);
-      return role !== "cafe_staff" || !workspace?.plan || !feature || hasPlanFeature(workspace.plan, feature);
+      return !workspace || !feature || item.href === "/dashboard"
+        || (workspace.hasEntitlements && hasPlanFeature(workspace.plan, feature));
     }),
   })).filter((section) => section.items.length > 0);
 
@@ -38,6 +40,9 @@ export function NavigationList({ role, onNavigate }: NavigationListProps) {
           </p>
           <div className="space-y-1">
             {section.items.map((item) => {
+              if (demo) return <div key={item.href} className="flex min-h-9 items-center gap-2.5 px-3 py-2 text-sm text-slate-600">
+                <item.icon className="size-4 shrink-0" aria-hidden="true" />{item.title}
+              </div>;
               const active = isActivePath(pathname, item.href);
               return (
                 <Link

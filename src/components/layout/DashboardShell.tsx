@@ -11,9 +11,10 @@ import type { UserRole } from "@/types";
 interface DashboardShellProps {
   role: UserRole;
   children: React.ReactNode;
+  demo?: boolean;
 }
 
-export function DashboardShell({ role, children }: DashboardShellProps) {
+export function DashboardShell({ role, children, demo = false }: DashboardShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const router = useRouter();
@@ -31,17 +32,19 @@ export function DashboardShell({ role, children }: DashboardShellProps) {
 
   return (
     <div className="workspace-dashboard flex min-h-screen bg-slate-50">
-      <Sidebar role={role} />
+      <Sidebar role={role} demo={demo} />
       <MobileNavigation
         open={mobileNavOpen}
         role={role}
+        demo={demo}
         onClose={() => setMobileNavOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
           role={role}
+          demo={demo}
           onMenuClick={() => setMobileNavOpen(true)}
-          onSignOut={isAuthenticated ? handleSignOut : undefined}
+          onSignOut={!demo && isAuthenticated ? handleSignOut : undefined}
         />
         <main className="workspace-main flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="workspace-content mx-auto w-full max-w-7xl space-y-6">

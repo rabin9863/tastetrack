@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import {
-  CUSTOMERS_COLLECTION, MENU_ITEMS_COLLECTION, SALES_COUNTERS_COLLECTION, STAFF_PROFILES_COLLECTION,
+  MENU_ITEM_INGREDIENTS_COLLECTION, MENU_ITEMS_COLLECTION, SALES_COUNTERS_COLLECTION, STAFF_PROFILES_COLLECTION,
 } from "@/constants/firestore";
+import { readRecipeInventory, recipeLines } from "@/services/server/menuRecipes";
 import { salesId, SalesRequestError } from "@/services/server/salesAccess";
-import type { Customer, MenuItem, StaffProfile } from "@/types/coreDomain";
+import { customerPhone, duplicatePhoneMessage, readPhoneIdentity, resolveCustomer } from "@/services/server/customerIdentity";
+import type { MenuItem, StaffProfile } from "@/types/coreDomain";
 import { orderTypes, type CartEntry, type OrderDraft, type OrderItemSnapshot } from "@/types/sales";
 import { optionalText } from "@/utils/coreValidation";
+import { estimateMenuCost } from "@/utils/menuCost";
 import { nepalDateInput } from "@/utils/nepalDate";
 import { calculateLineTotal, MAX_CART_LINES, MAX_LINE_QUANTITY, nprToPaisa } from "@/utils/saleMath";
 
@@ -67,12 +70,18 @@ export function dailySalesCounter(db: Firestore, cafeId: string, branchId: strin
 
 export async function readSalesCustomer(transaction: Transaction, db: Firestore, draft: OrderDraft) {
   if (!draft.customerId) return null;
-  const ref = db.collection(CUSTOMERS_COLLECTION).doc(draft.customerId);
-  const customer = (await transaction.get(ref)).data() as Customer | undefined;
-  if (customer?.cafeId !== draft.cafeId || customer.status !== "active") {
+  const selected = await resolveCustomer(transaction, db, draft.cafeId, draft.customerId);
+  if (!selected || selected.customer.status !== "active") {
     throw new SalesRequestError("The selected customer is unavailable. Select another customer or use Walk-in.", 409);
   }
-  return { ref, customer };
+  const phone = customerPhone(selected.customer);
+  if (phone) {
+    const identity = await readPhoneIdentity(transaction, db, draft.cafeId, phone);
+    if (identity.duplicate || (identity.customer && identity.customer.id !== selected.ref.id)) {
+      throw new SalesRequestError(duplicatePhoneMessage, 409);
+    }
+  }
+  return selected;
 }
 
 export async function readSaleStaff(transaction: Transaction, db: Firestore, cafeId: string, uid: string, userName: string) {
@@ -88,7 +97,12 @@ export async function readSaleItems(
   existing: OrderItemSnapshot[] = [], addition?: { addedByUserId: string; addedAt: string },
 ) {
   const saved = new Map(existing.map((line) => [line.menuItemId, line]));
-  const records = await transaction.getAll(...cart.map(({ menuItemId }) => db.collection(MENU_ITEMS_COLLECTION).doc(menuItemId)));
+  const [records, recipes] = await Promise.all([
+    transaction.getAll(...cart.map(({ menuItemId }) => db.collection(MENU_ITEMS_COLLECTION).doc(menuItemId))),
+    transaction.getAll(...cart.map(({ menuItemId }) => db.collection(MENU_ITEM_INGREDIENTS_COLLECTION).doc(menuItemId))),
+  ]);
+  const lines = recipes.map((recipe, index) => recipeLines(recipe, cafeId, cart[index].menuItemId));
+  const inventory = await readRecipeInventory(transaction, db, lines.flatMap((recipe, index) => saved.has(cart[index].menuItemId) ? [] : recipe));
   return records.map((record, index) => {
     const menu = record.data() as MenuItem | undefined;
     const { quantity, unitPriceNpr } = cart[index];
@@ -104,10 +118,10 @@ export async function readSaleItems(
     const amount = calculateLineTotal(price / 100, quantity) / 100;
     const snapshot = prior ?? {
       menuItemId: record.id, name: menu.name, categoryId: menu.categoryId ?? null, unitPriceNpr: price / 100,
-      estimatedUnitCostNpr: menu.estimatedCostNpr ?? null, ...addition,
+      estimatedUnitCostNpr: estimateMenuCost(cafeId, menu.estimatedCostNpr, lines[index], inventory).estimatedUnitCostNpr, ...addition,
     };
     const item = { ...snapshot, quantity, lineSubtotalNpr: amount, lineTotalNpr: amount };
-    return { menu: { ...menu, id: record.id, name: item.name }, quantity, unitPriceNpr: item.unitPriceNpr, item };
+    return { menu: { ...menu, id: record.id, name: item.name }, quantity, unitPriceNpr: item.unitPriceNpr, item, recipe: recipes[index] };
   });
 }
 

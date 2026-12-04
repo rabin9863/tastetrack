@@ -44,7 +44,7 @@ export async function writeExpense(db: Firestore, uid: string, body: unknown) {
   const eventRef = analyticsEvent(db, cafeId, "expense", mutationId);
 
   return db.runTransaction(async (transaction) => {
-    await authorizeCoreMutation(transaction, db, uid, cafeId, "expenses:view");
+    await authorizeCoreMutation(transaction, db, uid, cafeId, "expenses:view", "expenses");
     const [record, marker] = await transaction.getAll(ref, eventRef);
     if (marker.exists) {
       if (marker.get("actorId") === uid && marker.get("requestHash") === requestHash) return { id };

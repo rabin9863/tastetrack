@@ -183,7 +183,7 @@ test("product ranking has cursor pages and customers support spend and recency r
   const products = page.getByRole("region", { name: "Product ranking table" });
   await expect(products.getByRole("row").nth(1)).toContainText("Latte");
   await expect(products.getByRole("row").nth(1)).toContainText("NPR 3,500");
-  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(products.getByRole("row")).toHaveCount(2);
   await page.goto("/analytics/customers");
   const lifetime = page.getByRole("region", { name: "Lifetime customer activity" });

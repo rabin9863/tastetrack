@@ -1,19 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { LogIn } from "lucide-react";
 import { AccountState } from "@/components/auth/AccountState";
+import { AuthField } from "@/components/auth/AuthField";
 import { AuthLoadingState } from "@/components/auth/AuthLoadingState";
 import { canAccessRoute } from "@/config/routeAccess";
 import { buttonStyles } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { getRoleConfig } from "@/config/roles";
 import { getFriendlyAuthError } from "@/services/authService";
 import { useAuth } from "@/providers/AuthProvider";
+import { accountEmail, loginPassword } from "@/utils/authValidation";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -21,7 +22,9 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     if (isLoading || !isAuthenticated) {
@@ -30,8 +33,9 @@ export default function LoginPage() {
 
     const next = new URLSearchParams(window.location.search).get("next");
     if (role) {
-      router.replace(next?.startsWith("/") && !next.startsWith("//") && canAccessRoute(role, next)
-        ? next : getRoleConfig(role).homePath);
+      const target = next?.startsWith("/") ? URL.parse(next, window.location.origin) : null;
+      router.replace(target?.origin === window.location.origin && canAccessRoute(role, target.pathname)
+        ? target.href.slice(target.origin.length) : getRoleConfig(role).homePath);
     } else if (["no_role", "pending_access", "missing_profile"].includes(accessStatus)) {
       router.replace(next === "/onboarding" && accessStatus === "no_role" ? next : "/pending-access");
     }
@@ -39,14 +43,26 @@ export default function LoginPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
     setError(null);
+    const errors: typeof fieldErrors = {};
+    try { accountEmail(email); } catch (error) { errors.email = getFriendlyAuthError(error); }
+    try { loginPassword(password); } catch (error) { errors.password = getFriendlyAuthError(error); }
+    setFieldErrors(errors);
+    if (errors.email || errors.password) {
+      (event.currentTarget.elements.namedItem(errors.email ? "email" : "password") as HTMLInputElement).focus();
+      return;
+    }
+    submitting.current = true;
     setIsSubmitting(true);
 
     try {
       await signIn(email, password);
     } catch (signInError) {
+      setPassword("");
       setError(getFriendlyAuthError(signInError));
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   }
@@ -81,31 +97,26 @@ export default function LoginPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form className="space-y-4" onSubmit={handleSubmit}>
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Email</span>
-                <Input
+            <form className="space-y-4" onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
+              <AuthField label="Email" name="email" error={fieldErrors.email} disabled={isSubmitting}
                   autoComplete="email"
                   onChange={(event) => setEmail(event.target.value)}
                   placeholder="owner@example.com"
                   required
                   type="email"
                   value={email}
-                />
-              </label>
-              <label className="block space-y-2 text-sm font-medium text-[var(--foreground)]">
-                <span>Password</span>
-                <Input
+              />
+              <AuthField label="Password" name="password" error={fieldErrors.password} disabled={isSubmitting}
                   autoComplete="current-password"
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="••••••••"
                   required
                   type="password"
                   value={password}
-                />
-              </label>
+              />
+              <Link href="/forgot-password" className="inline-block text-sm font-medium text-red-800 underline">Forgot password?</Link>
               {error ? (
-                <p className="rounded-md border border-red-100 bg-[var(--primary-soft)] px-3 py-2 text-sm text-[var(--danger)]">
+                <p role="alert" className="rounded-md border border-red-100 bg-[var(--primary-soft)] px-3 py-2 text-sm text-[var(--danger)]">
                   {error}
                 </p>
               ) : null}

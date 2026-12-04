@@ -1,22 +1,24 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { MenuEngineering, RfmOverview, useReportPage } from "@/components/analytics/AdvancedReports";
 import { ReportControls } from "@/components/analytics/ReportControls";
 import { AnalyticsErrorState, AnalyticsLoading, MetricGrid, NoAnalyticsBranch } from "@/components/analytics/ReportPresentation";
 import { OperationsList } from "@/components/operations/OperationsList";
 import { SelectField } from "@/components/operations/Fields";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useAdvancedAnalytics } from "@/hooks/useAdvancedAnalytics";
 import { useAnalyticsBranch, useAnalyticsDates } from "@/hooks/useAnalyticsFilters";
 import { useCorePage } from "@/hooks/useCorePage";
 import { useWorkspaceRead } from "@/hooks/useWorkspaceRead";
 import { useAuth } from "@/providers/AuthProvider";
 import { averagePaisa, listAnalytics } from "@/services/analytics";
-import { readDailySales, readCustomerRanking, readStaffRanking, readInventoryRanking, type CustomerAnalyticsSummary } from "@/services/analyticsReports";
+import { readDailySales, readStaffRanking, readInventoryRanking } from "@/services/analyticsReports";
 import { formatDate } from "@/services/cafeService";
 import type { CoreCursor } from "@/services/coreFirestore";
 import { postSale } from "@/services/sales";
-import type { ProductAnalytics } from "@/types/analytics";
+import type { CanonicalCustomerActivity, CustomerAnalyticsSummary, ProductAnalytics } from "@/types/analytics";
 import { formatPaisa, integerLabel, sumSales } from "@/utils/analyticsView";
 
 const integer = (value: number) => integerLabel.format(value);
@@ -34,7 +36,7 @@ const productColumns = [
   { label: "Missing cost units", cell: (row: ProductAnalytics) => integer(row.unknownCostUnits) },
 ];
 
-type CustomerRank = Awaited<ReturnType<typeof readCustomerRanking>>["rows"][number];
+type CustomerRank = CanonicalCustomerActivity;
 const customerColumns = [
   { label: "Customer", cell: (row: CustomerRank) => row.name },
   { label: "Spend", cell: (row: CustomerRank) => formatPaisa(row.totalSpentPaisa) },
@@ -78,13 +80,16 @@ function sortControl(label: string, value: string, set: (value: string) => void,
 
 export function ProductAnalyticsPage() {
   const branch = useAnalyticsBranch(false);
+  const dates = useAnalyticsDates();
+  const { menu } = useAdvancedAnalytics();
   const { scope } = branch;
   const read = useCallback((cursor: CoreCursor | null) => scope ? listAnalytics("products", scope, cursor) : Promise.resolve({ rows: [], next: null }), [scope]);
   const state = useCorePage(JSON.stringify(scope), read);
   return <>
     <PageHeader title="Product analytics" description="Rank products by units sold, using recorded prices and estimated costs." />
     {scope ? <>
-      <ReportControls branch={branch} />
+      <ReportControls branch={branch} dates={menu ? dates : undefined} />
+      {menu && <MenuEngineering key={JSON.stringify([scope, dates.range])} scope={scope} range={dates.range} />}
       <p className="text-sm text-slate-600">Product aggregates cover lifetime sales for this branch. Estimated profit uses available item costs.</p>
       {state.status === "error" ? <AnalyticsErrorState error={state.error} retry={state.retry} /> :
         <OperationsList {...state} title="Product ranking" columns={productColumns}
@@ -98,19 +103,23 @@ export function CustomerAnalyticsPage() {
   const dates = useAnalyticsDates();
   const { scope } = branch;
   const { user } = useAuth();
+  const { rfm } = useAdvancedAnalytics();
   const [sort, setSort] = useState("top");
-  const read = useCallback((cursor: CoreCursor | null) => scope
-    ? readCustomerRanking(scope, cursor, sort === "recent") : Promise.resolve({ rows: [], next: null }), [scope, sort]);
   const loadTotals = useCallback(() => scope && user
-    ? postSale<CustomerAnalyticsSummary>(user, "/api/analytics/summary", { ...scope, kind: "customers" }) : Promise.resolve(null), [scope, user]);
+    ? postSale<CustomerAnalyticsSummary & { rows: CustomerRank[] }>(user, "/api/analytics/summary", { ...scope, kind: "customers" })
+    : Promise.resolve(null), [scope, user]);
   const loadOrders = useCallback(async () => scope ? sumSales(await readDailySales(scope, dates.range)) : null, [dates.range, scope]);
   const totals = useWorkspaceRead(loadTotals);
   const orders = useWorkspaceRead(loadOrders);
-  const state = useCorePage(JSON.stringify([scope, sort]), read);
+  const ranking = [...(totals.data?.rows ?? [])].sort((a, b) => sort === "recent"
+    ? (b.lastVisitAt ?? "").localeCompare(a.lastVisitAt ?? "") || a.id.localeCompare(b.id)
+    : b.totalSpentPaisa - a.totalSpentPaisa || a.id.localeCompare(b.id));
+  const table = useReportPage(ranking);
   return <>
     <PageHeader title="Customer analytics" description="Explore linked customers, spend, and repeat visits." />
     {scope ? <>
       <ReportControls branch={branch} dates={dates} />
+      {rfm && <RfmOverview key={JSON.stringify(scope)} scope={scope} />}
       <section className="space-y-3" aria-label="Lifetime customer activity">
         <h2 className="text-lg font-semibold">Lifetime customer activity</h2>
         {totals.status === "loading" ? <AnalyticsLoading cards={5} label="Loading customer totals" />
@@ -132,10 +141,11 @@ export function CustomerAnalyticsPage() {
               { label: "Walk-in orders", value: orders.data.walkInOrderCount },
             ]} />}
       </section>
-      {sortControl("Customer ranking", sort, setSort, [{ value: "top", label: "Top customers by spend" }, { value: "recent", label: "Most recent customers" }])}
-      {state.status === "error" ? <AnalyticsErrorState error={state.error} retry={state.retry} /> :
-        <OperationsList {...state} title={sort === "recent" ? "Recent customers" : "Top customers"} columns={customerColumns}
-          emptyTitle="No linked customer sales recorded." emptyDescription="Link a customer at checkout to build their purchase history." rows={state.data?.rows ?? []} />}
+      {!!totals.data?.unresolved && <p role="status" className="text-sm text-amber-900">Customer records awaiting a phone merge are excluded from the lifetime metrics and rankings.</p>}
+      {sortControl("Customer ranking", sort, (value) => { setSort(value); table.reset(); }, [{ value: "top", label: "Top customers by spend" }, { value: "recent", label: "Most recent customers" }])}
+      {totals.status !== "error" && <OperationsList {...table} status={totals.status} retry={totals.retry}
+        title={sort === "recent" ? "Recent customers" : "Top customers"} columns={customerColumns}
+        emptyTitle="No linked customer sales recorded." emptyDescription="Link a customer at checkout to build their purchase history." />}
     </> : <NoAnalyticsBranch />}
   </>;
 }

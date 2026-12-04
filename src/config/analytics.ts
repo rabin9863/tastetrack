@@ -14,6 +14,8 @@ export const analyticsCollections = {
 
 export type AnalyticsKind = keyof typeof analyticsCollections;
 export const ANALYTICS_EVENTS = "analyticsEvents";
+export const advancedAnalyticsFeatures = { rfm: "rfmAnalysis", menu: "menuEngineering" } as const satisfies Record<string, PlanFeature>;
+export const ANALYTICS_PRODUCT_DAYS = "analyticsProductDays";
 
 // Firestore rules enforce the same mapping for direct, tenant-scoped reads.
 export const analyticsFeatures = {

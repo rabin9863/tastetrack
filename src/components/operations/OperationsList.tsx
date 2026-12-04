@@ -71,8 +71,8 @@ export function OperationsList<T extends { id: string }>({
   );
 }
 
-export function RecordBadge({ status }: { status: MenuItemStatus }) {
-  return <Badge variant={status === "active" ? "success" : status === "out_of_stock" ? "warning" : "neutral"}>{statusLabels[status]}</Badge>;
+export function RecordBadge({ status }: { status: MenuItemStatus | "merged" }) {
+  return <Badge variant={status === "active" ? "success" : status === "out_of_stock" ? "warning" : "neutral"}>{status === "merged" ? "Merged" : statusLabels[status]}</Badge>;
 }
 
 export function OperationNotice({ message }: { message: string }) {

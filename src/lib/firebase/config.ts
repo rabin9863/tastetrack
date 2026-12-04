@@ -1,44 +1,31 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth } from "firebase/auth";
 import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
-import { getStorage } from "firebase/storage";
+import { emulatorHosts, resolveFirebaseEnvironment } from "./environment";
 
-const configuredFirebaseConfig = {
+const target = resolveFirebaseEnvironment({
+  environment: process.env.NEXT_PUBLIC_TASTETRACK_ENV,
+  emulators: process.env.NEXT_PUBLIC_FIREBASE_EMULATORS,
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
-};
-
-const fallbackFirebaseConfig = {
-  apiKey: "demo-api-key",
-  authDomain: "demo-tastetrack.firebaseapp.com",
-  projectId: "demo-tastetrack",
-  storageBucket: "demo-tastetrack.appspot.com",
-  messagingSenderId: "0",
-  appId: "1:0:web:demo-tastetrack",
-};
-
-const useEmulators = process.env.NEXT_PUBLIC_FIREBASE_EMULATORS === "true";
-const hasConfig = Object.values(configuredFirebaseConfig).every(Boolean);
-export const isFirebaseConfigured = useEmulators || hasConfig;
-
-export const firebaseConfig = hasConfig && !useEmulators
-  ? configuredFirebaseConfig
-  : fallbackFirebaseConfig;
-
-export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+});
+export const firebaseConfig = target.config;
+const name = "tastetrack-web";
+export const app = getApps().some((entry) => entry.name === name) ? getApp(name) : initializeApp(firebaseConfig, name);
+if (Object.entries(firebaseConfig).some(([key, value]) => app.options[key as keyof typeof firebaseConfig] !== value)) {
+  throw new Error("Initialized Firebase app does not match the selected TasteTrack environment.");
+}
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
-export const storage = getStorage(app);
 
 const emulatorState = globalThis as typeof globalThis & { tasteTrackEmulatorsConnected?: boolean };
-if (useEmulators && !emulatorState.tasteTrackEmulatorsConnected) {
-  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
-  connectFirestoreEmulator(db, "127.0.0.1", 8080);
+if (target.environment === "emulator" && !emulatorState.tasteTrackEmulatorsConnected) {
+  connectAuthEmulator(auth, "http://" + emulatorHosts.auth, { disableWarnings: true });
+  connectFirestoreEmulator(db, emulatorHosts.firestore.split(":")[0], Number(emulatorHosts.firestore.split(":")[1]));
   emulatorState.tasteTrackEmulatorsConnected = true;
 }
 

@@ -10,7 +10,7 @@ TasteTrack is a Nepal-focused cafe business intelligence platform. The App Route
 - Starter, Growth, Pro, and Enterprise plans with typed limits and feature access. Workspace layouts expose cafe and branch context.
 - Super Admin cafe and subscription directories with bounded pagination, cafe detail, and permission-protected activation, suspension, and plan changes.
 - Cafe owner subscription status, catalog price, trial or renewal date, seat and branch usage, and feature access.
-- Distinct owner, cafe admin, cafe staff, platform admin, and customer panels. Operational routes use empty states before data is available. Analytics and demo examples use the mock data directory.
+- Distinct owner, cafe admin, cafe staff, platform admin, and customer panels. Operational and analytics routes use empty states before data is available. Demo examples use the mock data directory.
 
 - Firestore-backed category and menu management, tenant-scoped customer and staff records, expense recording, and branch inventory. Manual stock movements update the balance and append to the ledger atomically.
 - Operational panels use bounded cursor pagination, limited page search, and exact normalized Nepal mobile lookup. Menu and staff image URLs are optional. Access and tenant isolation are enforced in Firestore rules.
@@ -22,9 +22,23 @@ TasteTrack is a Nepal-focused cafe business intelligence platform. The App Route
 
 See the [analytics architecture](ANALYTICS_ARCHITECTURE.md), [core domain model](CORE_DOMAIN_MODEL.md), [table operations](TABLE_OPERATIONS.md), [POS architecture](POS_ARCHITECTURE.md), [Order architecture](ORDER_ARCHITECTURE.md), [Billing architecture](BILLING_ARCHITECTURE.md), [operational queries](FIRESTORE_ARCHITECTURE.md), and [role permissions](ROLE_PERMISSIONS.md).
 
+## Historical migration
+
+Cafe owners and cafe admins with Historical Data Import can upload, map, validate, preview, and confirm UTF-8 CSV history for sales, customer contacts, expenses, and inventory movements. Confirmed imports preserve historical source records and apply existing analytics with Nepal business dates. Job history shows the selected scope, counts, review issues, and resumable progress. Inventory history affects movement analytics and preserves current stock balances. See [Historical import](IMPORT_ARCHITECTURE.md).
+
+## Customer identity and advanced analytics
+
+- Reserve one normalized Nepal mobile per cafe, enforce it in customer creation and phone edits, and reuse it at POS, table orders, takeaways, and historical import.
+- Let owners and admins inspect duplicates, choose a canonical profile, and backfill the phone index. Keep legacy aliases and immutable bills. Reconcile summaries from paid snapshots.
+- Show customer detail, branch activity and recent favorite products. Score canonical, paying customers with branch-level RFM on Pro and Enterprise.
+- Configure direct menu costs and recipes in the application. Report cost coverage and use captured prices and estimated costs to classify fully priced products in Menu Engineering on Pro and Enterprise.
+- Show deterministic Business Insights based on recorded takeaways, product quadrants, At Risk customers, and coverage when the corresponding report is authorized.
+
+See [Customer identity](CUSTOMER_IDENTITY.md), [RFM Analytics](RFM_ANALYTICS.md), and [Menu Engineering](MENU_ENGINEERING.md).
+
 ## Later milestones
 
-Online payment gateways, recurring billing, refunds, tax authority integration, cafe-facing recipe management, customer ordering, QR ordering, kitchen displays, delivery, Nepal SMS/OTP, Cloudinary uploads, import pipelines, advanced analytics, ML, NLP, forecasting, and durable usage tracking remain planned.
+Online payment gateways, recurring billing, refunds, tax authority integration, customer ordering, QR ordering, kitchen displays, delivery, Nepal SMS/OTP, Cloudinary uploads, Excel migration, review NLP, ambience analytics, forecasting, and durable usage tracking remain planned.
 
 ## Non-functional requirements
 

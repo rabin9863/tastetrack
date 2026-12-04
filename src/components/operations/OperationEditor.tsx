@@ -34,9 +34,9 @@ export function OperationDialog({
 }
 
 export function OperationEditor({
-  title, description, submitLabel = "Save changes", onSave, onClose, onSuccess, children,
+  title, description, submitLabel = "Save changes", cancelLabel = "Cancel", destructive = false, onSave, onClose, onSuccess, children,
 }: {
-  title: string; description?: string; submitLabel?: string; children?: ReactNode;
+  title: string; description?: string; submitLabel?: string; cancelLabel?: string; destructive?: boolean; children?: ReactNode;
   onSave: (form: FormData) => Promise<unknown>; onClose: () => void; onSuccess: () => void;
 }) {
   const waiting = useRef(false);
@@ -68,8 +68,8 @@ export function OperationEditor({
         {children && <fieldset disabled={busy} className="grid gap-4 px-5 py-5 sm:grid-cols-2 sm:px-7">{children}</fieldset>}
         {error && <p role="alert" className="mx-5 mb-3 mt-2 rounded-lg bg-red-50 p-3 text-sm text-red-800 sm:mx-7">{error}</p>}
         <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-4 sm:px-7">
-          <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? "Saving…" : submitLabel}</Button>
+          <Button variant="outline" onClick={onClose} disabled={busy}>{cancelLabel}</Button>
+          <Button variant={destructive ? "danger" : "primary"} type="submit" disabled={busy}>{busy ? "Saving…" : submitLabel}</Button>
         </div>
       </form>
     </OperationDialog>

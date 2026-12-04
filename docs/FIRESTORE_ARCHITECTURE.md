@@ -29,11 +29,11 @@ The repository ships collection-scoped composite indexes for the ordered queries
 
 ## Rules and maintenance
 
-Operational reads and writes are scoped to active cafe memberships. Staff can read menu and customer records and create customers. Owner and admin manage operational records in their cafe. Customer and Super Admin accounts have separate scopes. The rules preserve tenant IDs, record creation timestamps, and protected summary fields. Staff and customer records hold operational metadata without granting authorization. Expenses record the authenticated actor, and stock balances can change only with a matching ledger movement.
+Operational reads and writes are scoped to active cafe memberships. Staff can read menu and customer records and create customers through the authenticated server. Owner and admin manage operational records in their cafe. Customer and Super Admin accounts have separate scopes. The rules preserve tenant IDs, record creation timestamps, and protected summary fields. Staff and customer records hold operational metadata without granting authorization. Expenses record the authenticated actor, and stock balances can change only with a matching ledger movement.
 
 Use the existing Auth and Firestore emulators against `demo-tastetrack` to try the forms or inspect sample record shapes in [CORE_DOMAIN_MODEL.md](CORE_DOMAIN_MODEL.md). Demo pages use the existing separate mock data. Production collections are populated through authenticated operations.
 
-Checkout updates customer summaries and branch stock after a validated payment record. Future imports can apply the same source-event pattern. Business analytics must query those maintained summaries rather than rescan operational lists or historical ledgers.
+Checkout updates customer summaries and branch stock after a validated payment record. Historical imports apply the source-event pattern with dated records and private deduplication markers. Business analytics queries the maintained summaries.
 
 ## Table and takeaway consistency
 
@@ -46,3 +46,16 @@ Sales and table writes use the existing Node.js Admin SDK identity. Browser rule
 Paid checkout writes branch daily, monthly, hourly, and applicable entity aggregates in its existing transaction. Expense and manual inventory mutations now pass through authenticated Next.js routes so their source records and aggregates commit together. These routes preserve the existing operational role checks. The rules continue to allow scoped reads and reserve these writes for the server.
 
 The analytics indexes all start with cafe and branch. Daily, monthly, and hourly sort by their period keys. Products sort by units sold, customers by spend, staff by order count, and inventory by latest movement. Profit includes period type before the period key. See [Analytics architecture](ANALYTICS_ARCHITECTURE.md).
+
+## Historical import storage
+
+`importJobs` holds cafe-scoped history, counts, mapping, preview, actor metadata, and progress. Private subcollections hold parsed upload segments and immutable review revisions. The client uses the authorized Node.js API for all job access. The composite history index orders jobs by cafe and creation date. Imports share the transactional cafe phone index with operational customer creation and lookup. Read [Historical import](IMPORT_ARCHITECTURE.md) for transaction boundaries and retention.
+
+## Customer identity and product-day data
+
+- `customerPhoneIndex/{hash}` is a server-only index keyed by cafe and normalized phone. `customerIdentityState/{cafeId}` tracks whether normal exact indexed queries cover the cafe’s legacy stored phone formats. Customer writes are server-only. Existing client reads still require cafe membership.
+- `customers/{id}` holds the mirrored normalized phone fields and the cafe-wide activity summary. Merged profiles retain audit fields and point to a canonical ID. Old orders and bills retain their recorded snapshot IDs.
+- `analyticsProductDays` is server-only. The cafe, branch, and business date index supports date ranges. Checkout and import write it in the paid sale transaction.
+- Customer phone lookup uses cafe, status, and phone fields along with the deterministic index. Backfill and merge use cafe-scoped profiles. Bill and customer aggregate indexes support targeted alias reconciliation. Bill history for customer detail is indexed by cafe, branch, customer, and issue time. Product history rebuilds use branch and issue time.
+
+See [Customer identity](CUSTOMER_IDENTITY.md) and [Menu Engineering](MENU_ENGINEERING.md).

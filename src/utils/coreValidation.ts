@@ -22,8 +22,9 @@ export function optionalPhone(value?: string | null) {
 }
 
 export function optionalEmail(value?: string | null) {
-  const email = optionalText(value, "an email", 254);
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const email = optionalText(value, "an email address", 254)?.toLowerCase() ?? null;
+  const syntax = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (email && (!syntax.test(email) || email.indexOf("@") > 64)) {
     throw new CoreValidationError("Enter a valid email address.");
   }
   return email;

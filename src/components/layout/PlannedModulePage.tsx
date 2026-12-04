@@ -2,7 +2,6 @@ import { CheckCircle2 } from "lucide-react";
 import { modulePages, type ModulePageKey } from "@/data/mock/modules";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
-import { DemoBanner } from "@/components/ui/DemoBanner";
 import { PageHeader } from "@/components/ui/PageHeader";
 
 interface PlannedModulePageProps {
@@ -19,7 +18,6 @@ export function PlannedModulePage({ moduleKey }: PlannedModulePageProps) {
         eyebrow={content.eyebrow}
         title={content.title}
       />
-      <DemoBanner />
       <Card>
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

@@ -1,6 +1,6 @@
 # Analytics aggregation
 
-Analytics is derived from paid orders and bills, the current expense ledger, and the immutable inventory movement ledger. The existing operational customer record remains the cafe-wide customer summary. Analytics starts with successful writes through this version of the application. Historical activity requires a backfill.
+Analytics is derived from paid orders and bills, the current expense ledger, and the immutable inventory movement ledger. The existing operational customer record remains the cafe-wide customer summary. Historical imports and supported rebuilds supplement the live aggregates.
 
 ## Collections and keys
 
@@ -12,13 +12,14 @@ Every document has a `cafeId` and `branchId`. IDs are deterministic, length-pref
 | `analyticsMonthly` | `businessMonth` as `YYYY-MM` | Monthly sales totals with the same breakdowns |
 | `analyticsHourly` | `hourKey` as `YYYY-MM-DDTHH` | Net sales, paid orders, and item quantity in one Nepal local hour |
 | `analyticsProducts` | Menu item ID | Quantity, orders containing the item, net revenue, allocated discount, estimated cost and contribution, latest name and category snapshots, sale dates |
-| `analyticsCustomers` | Customer ID | Branch-level recency, orders, visits, spend, discounts and order types for linked customers |
+| `analyticsProductDays` | Nepal business date and menu item ID | Day-level units, net revenue, cost, and unpriced units from paid snapshots |
+| `analyticsCustomers` | Canonical customer ID | Branch-level recency, orders, visits, spend, discounts and order types for linked customers |
 | `analyticsStaff` | Staff profile ID | Checkout actor attribution, orders, revenue, quantities, discounts, order types, and first and last sale |
 | `analyticsInventory` | Inventory item ID | Lifetime purchase, usage, waste, adjustment and restoration quantities, known purchase and waste costs, and missing cost quantities |
 | `analyticsProfit` | `periodType` and `periodKey` | Daily or monthly revenue, estimated food cost, estimated gross profit, expense categories, and the operating estimate |
 | `analyticsEvents` | Cafe, event kind, and mutation ID | Server-only markers for checkout and expense mutations |
 
-Analytics uses Asia/Kathmandu for sale date, month, hour, and weekday. A sale uses the recorded payment time written on the bill. Open time and order numbering can fall on an earlier day. Expenses use their selected Nepal expense date. A cafe-wide expense has a null branch. Future cafe-wide summaries sum branch period records and include the null-branch expense bucket once. They can use the existing customer record for cafe-wide RFM data.
+Analytics uses Asia/Kathmandu for sale date, month, hour, and weekday. A sale uses the recorded payment time written on the bill. Open time and order numbering can fall on an earlier day. Expenses use their selected Nepal expense date. A cafe-wide expense has a null branch. Future cafe-wide summaries sum branch period records and include the null-branch expense bucket once. RFM uses a selected branch and the canonical paid-visit aggregate.
 
 ## Atomic checkout
 
@@ -40,15 +41,15 @@ Inventory updates share the same Admin SDK transaction as the movement and branc
 
 ## Reads, permissions and cost
 
-The read service pages at most 20 records plus one look-ahead. It queries the scoped aggregate collections without scanning sales, expense, customer, or inventory history. Eight composite indexes support the scope and sort fields. Single-field indexes are exempted on aggregate and event documents to reduce write fan-out. [Firestore index exemptions](https://firebase.google.com/docs/firestore/query-data/index-overview)
+The standard list service pages at most 20 records plus one look-ahead. Analytics reads scoped aggregates without scanning orders, expenses, or inventory movements. The customer cohort and Menu Engineering use separate bounded server reads. Composite indexes support the scope and sort fields. Single-field indexes are exempted on aggregate and event documents to reduce write fan-out. [Firestore index exemptions](https://firebase.google.com/docs/firestore/query-data/index-overview)
 
-Checkout uses point reads for the current period documents and first/last timestamps on applicable entities. It adds six fixed analytics writes, one per distinct product, one per deducted ingredient, and up to two for customer and staff attribution. Direct client writes to rollups, expenses, and stock movements are blocked. Cafe owner/admin reads require the applicable plan feature. Profit remains owner-only, matching existing role permissions. Staff, customers, and platform admins have no tenant analytics grant.
+Checkout uses point reads for the current period documents and first/last timestamps on applicable entities. It adds six fixed analytics writes, two per distinct product for lifetime and day-level sales, one per deducted ingredient, and up to two for customer and staff attribution. Direct client writes to rollups, expenses, and stock movements are blocked. Cafe owner/admin reads require the applicable plan feature. Profit remains owner-only, matching existing role permissions. Staff, customers, and platform admins have no tenant analytics grant.
 
-Lifetime product totals use the latest recorded category as display metadata. Historical category attribution, exact unique customer counts, customer-product rollups, favorite-item rankings, and period-specific product or inventory trends are deferred.
+Lifetime product totals use the latest recorded category as display metadata. Menu Engineering reads date-scoped product aggregates. Customer details use the last ten bills in the active branch for recent activity and favorite products. Historical category attribution, lifetime customer-product rollups, and period-specific inventory trends remain future work.
 
 ## Future rebuild and reversal
 
-Rebuild into a separate version using a bounded cafe/branch cursor over paid bills, current expenses, and immutable movements. Use bill issue dates and bill snapshots for sales. Reconstruct historical adjustments from ordered movements where a signed delta is unavailable. Check source record counts and reconcile money and quantity totals. Use a maintenance window or explicit replay watermark to prevent concurrent mutations from racing the switch. Reconcile current expense contribution state before enabling live deltas on a rebuilt version. The live application never scans historical collections for a rebuild.
+Rebuild into a separate version using a bounded cafe/branch cursor over paid bills, current expenses, and immutable movements. Use bill issue dates and bill snapshots for sales. Reconstruct historical adjustments from ordered movements where a signed delta is unavailable. Check source record counts and reconcile money and quantity totals. Use a maintenance window or explicit replay watermark to prevent concurrent mutations from racing the switch. Reconcile current expense contribution state before enabling live deltas on a rebuilt version. The owner/admin tools bound bill reads to one selected product day or the explicitly selected customer identity group.
 
 A future refund should append its own event linked to the paid bill and reverse the original amounts, allocated discounts, and related counts under a documented period policy. Refunding must preserve the original sale and apply the negative event once.
 
@@ -57,7 +58,7 @@ A future refund should append its own event linked to the paid bill and reverse 
 Run Auth and Firestore emulators with project `demo-tastetrack` and a Next.js server with `NEXT_PUBLIC_FIREBASE_EMULATORS=true` on port 3012. Run:
 
 ```sh
-FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node --test --test-concurrency=1 tests/analytics-aggregation.test.mjs tests/table-operations.test.mjs
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node --test --test-concurrency=1 tests/*.test.mjs
 ```
 
 Coordinate app and rules deployment so the server write endpoints replace the previous browser mutations at cutover. Deploy the Firestore rules and indexes to the intended project, wait for the indexes to become ready, and verify checkout, expense, and movement writes from the deployed app. Historical backfill is a separate operation.
@@ -68,11 +69,11 @@ Overview shows Nepal business-day values and compares them with yesterday. The t
 
 All branches is available to owners and cafe admins with a multi-branch plan. Scoped date queries sum every branch aggregate within the cafe. The all-branch profit view includes records with a null branch for cafe-wide expenses exactly once. Single-branch views filter by the selected branch.
 
-Customer, product, inventory, and staff rankings use branch lifetime aggregates. Customer order mix uses the selected dates from daily sales. Customer totals and recorded waste cost use authorized index aggregations on the existing analytics collections. Customer, staff, and inventory names are hydrated only for the visible ranking page. Inventory exposes cumulative movement quantities and latest movement dates. A historical inventory movement trend requires period inventory aggregates.
+Customer, product, inventory, and staff rankings use branch lifetime aggregates. Customer order mix uses the selected dates from daily sales. Canonical customer totals, rankings, and RFM join branch customer aggregates with the cafe profiles in a bounded server read. Staff and inventory names are hydrated for the visible ranking page. Recorded waste cost uses an authorized index aggregate. Inventory exposes cumulative movement quantities and latest movement dates. A historical inventory movement trend requires period inventory aggregates.
 
-Business Insights applies deterministic rules to available aggregates. The order mix and expense change use the selected periods. Peak hour uses the latest day with sales in that range. Product and waste rankings are described as lifetime highlights for the selected branch. Missing data and unavailable features produce no inferred insights.
+Business Insights applies deterministic rules to available aggregates. The order mix, expense change, cost coverage and Star items use the selected periods. High-value At Risk counts use lifetime branch RFM. Peak hour uses the latest day with sales in that range. Product and waste rankings are described as lifetime highlights for the selected branch. Missing data and unavailable features produce no inferred insights.
 
-Dashboard reads add eight composite indexes. Four support cafe-wide daily, monthly, hourly, and profit date queries. Customer indexes support recent visits, returning-customer counts, and the combined spend and visits summary. One inventory index supports waste cost ranking and totals.
+Dashboard reads add eight composite indexes. Four support cafe-wide daily, monthly, hourly, and profit date queries. Customer indexes support the branch aggregates and targeted merge reconciliation. One inventory index supports waste cost ranking and totals.
 
 ### Browser tests
 
@@ -83,3 +84,11 @@ FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:808
 ```
 
 The browser suite seeds aggregate documents directly in the local emulator and checks rendered metrics, zero states, filters, rankings and access. Set `PLAYWRIGHT_BASE_URL` for another localhost port or `PLAYWRIGHT_CHANNEL=chrome` to use installed Chrome.
+
+## Historical backfill
+
+Confirmed [CSV imports](IMPORT_ARCHITECTURE.md) call the live aggregation functions using the normalized historical timestamp. A paid historical bill contributes to daily, monthly, hourly, product, customer, staff, and profit analytics as applicable. Product metrics retain historical snapshots and incremental counts. Imported expenses use the same daily and monthly profit deltas as recorded expenses. Inventory movements apply lifetime movement deltas and preserve the newest recorded movement timestamp. Customer summary dates use the earliest and latest sales from both sources. Processed import markers, the corresponding documents, aggregates, and the job cursor commit atomically for each record.
+
+## Customer identity and cost coverage
+
+A merge rebuilds the selected group’s customer profiles and customer rollups from paid bills without changing the original financial snapshots. Owner/admin reports exclude unresolved phone groups from canonical cohorts. Pro and Enterprise can read [RFM](RFM_ANALYTICS.md) and [Menu Engineering](MENU_ENGINEERING.md) under their existing analytics permissions. Profit coverage uses priced sold units divided by all sold units and works with existing sales and profit rollups. See [Customer identity](CUSTOMER_IDENTITY.md) for cutover and support limits.

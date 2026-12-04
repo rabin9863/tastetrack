@@ -1,7 +1,7 @@
-import { FieldValue, type Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
+import { FieldValue, type DocumentSnapshot, type Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
 import {
   BRANCH_INVENTORY_COLLECTION, BRANCH_STOCK_COLLECTION, CAFES_COLLECTION, INVENTORY_ITEMS_COLLECTION,
-  INVENTORY_TRANSACTIONS_COLLECTION, MENU_ITEM_INGREDIENTS_COLLECTION,
+  INVENTORY_TRANSACTIONS_COLLECTION,
 } from "@/constants/firestore";
 import { applyInventoryAnalytics } from "@/services/server/analytics/movements";
 import type { BranchInventory, InventoryItem, MenuItem, MenuItemIngredient } from "@/types/coreDomain";
@@ -10,20 +10,16 @@ import { quantityInThousandths } from "@/utils/coreValidation";
 import { salesId, SalesRequestError } from "@/services/server/salesAccess";
 
 type SaleScope = Pick<Order, "cafeId" | "branchId">;
-type OrderedMenuItem = { menu: MenuItem; quantity: number };
+type OrderedMenuItem = { menu: MenuItem; quantity: number; recipe: DocumentSnapshot };
 type RecipeLine = Pick<MenuItemIngredient, "inventoryItemId" | "quantityRequired" | "unit">;
 
-export async function readRecipeDeductions(
-  transaction: Transaction, db: Firestore, cafeId: string, items: OrderedMenuItem[],
-) {
+export function recipeDeductions(cafeId: string, items: OrderedMenuItem[]) {
   const tracked = items.filter(({ menu }) => menu.trackInventory);
   const deductions = new Map<string, StockDeduction & { unit: RecipeLine["unit"]; usedBy: string[] }>();
   if (!tracked.length) return deductions;
 
-  const recipes = await transaction.getAll(...tracked.map(({ menu }) => db.collection(MENU_ITEM_INGREDIENTS_COLLECTION).doc(menu.id)));
-  for (const [index, recipe] of recipes.entries()) {
+  for (const { menu, quantity, recipe } of tracked) {
     if (!recipe.exists) continue;
-    const { menu, quantity } = tracked[index];
     const data = recipe.data();
     if (data?.cafeId !== cafeId || data.menuItemId !== menu.id || !Array.isArray(data.ingredients) || data.ingredients.length > 30) {
       throw new SalesRequestError(`Check the recipe configuration for ${menu.name}.`, 409);
@@ -58,7 +54,7 @@ function stockDocument(db: Firestore, { cafeId, branchId }: SaleScope, inventory
 
 export async function prepareStockChanges(
   transaction: Transaction, db: Firestore, scope: SaleScope,
-  deductions: Awaited<ReturnType<typeof readRecipeDeductions>>,
+  deductions: ReturnType<typeof recipeDeductions>,
 ) {
   const entries = [...deductions.values()];
   if (!entries.length) return [];

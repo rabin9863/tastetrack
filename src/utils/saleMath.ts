@@ -29,6 +29,19 @@ export function calculateSale(
   return { subtotalNpr: subtotal / 100, discountNpr: deduction / 100, totalNpr: (subtotal - deduction) / 100 };
 }
 
+export function allocateDiscount(grossByLine: number[], subtotalPaisa: number, discountPaisa: number) {
+  let runningSubtotal = BigInt(0);
+  let allocated = 0;
+  return grossByLine.map((gross) => {
+    runningSubtotal += BigInt(gross);
+    // Cumulative shares allocate every paisa without making any line negative.
+    const share = subtotalPaisa ? Number(runningSubtotal * BigInt(discountPaisa) / BigInt(subtotalPaisa)) : 0;
+    const discount = share - allocated;
+    allocated = share;
+    return discount;
+  });
+}
+
 export function divideRounded(value: bigint, divisor: number) {
   const denominator = BigInt(divisor);
   return Number((value + denominator / BigInt(2)) / denominator);
