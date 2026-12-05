@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { getRoleConfig } from "@/config/roles";
 import { useAuth } from "@/providers/AuthProvider";
-import { duplicateAccountMessage, ensureUserProfile, getFriendlyAuthError, registerWithEmail } from "@/services/authService";
+import { duplicateAccountMessage, ensureUserProfile, getFriendlyAuthError, registerWithEmail, requestEmailVerification } from "@/services/authService";
 import { accountEmail, accountName, passwordRequirements, registrationPassword } from "@/utils/authValidation";
 import { CoreValidationError, optionalPhone } from "@/utils/coreValidation";
 
@@ -64,6 +64,9 @@ export default function RegisterPage() {
     try {
       const account = user ?? (await registerWithEmail(email!, password!)).user;
       await ensureUserProfile(account, name, phone ?? null);
+      if (!account.emailVerified) {
+        await requestEmailVerification(account).catch(() => undefined);
+      }
       await refreshProfile();
     } catch (error) {
       const message = getFriendlyAuthError(error, "We could not complete your registration. Please try again.");

@@ -24,6 +24,7 @@ export function sourceMarkers(db: Firestore, cafeId: string, record: ImportRecor
 }
 
 export function sourceFingerprint(record: ImportRecord) {
+  if (record.kind === "sales" && record.historicalAdjustmentNpr !== undefined) return record.key;
   const ignored = new Set(["row", "rowCount", "sourceRows", "key"]);
   if (record.kind === "sales") {
     for (const key of ["externalId", "externalOrderNumber", "externalBillNumber", "createCustomer"]) ignored.add(key);
@@ -109,6 +110,7 @@ export async function writeImportRecord(
         tableId: null, tableName, externalOrderNumber, externalBillNumber, orderType, orderNumber, paymentMethod, sourceRows: record.sourceRows,
         originalPaymentMethod, items, itemQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
         subtotalNpr, discountNpr, totalNpr, paymentStatus: "paid", createdAt: paidAt,
+        ...(record.historicalAdjustmentNpr === undefined ? {} : { historicalAdjustmentNpr: record.historicalAdjustmentNpr }),
       };
       const analytics = await prepareCheckoutAnalytics(transaction, db, { ...shared, issuedByUserId: uid, discountType, recordedAt });
       claimPhone();

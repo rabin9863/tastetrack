@@ -6,7 +6,7 @@ import { allocateDiscount, nprToPaisa } from "@/utils/saleMath";
 import { aggregateDocument, eventTimeBounds, increments, productDayDocument, profitPeriods, zeroProfitMetrics } from "./records";
 
 type CheckoutEvent = AnalyticsScope & Pick<Bill, "customerId" | "staffProfileId" | "items" | "itemQuantity"
-  | "orderType" | "paymentMethod" | "subtotalNpr" | "discountNpr" | "totalNpr" | "issuedByUserId"> & {
+  | "orderType" | "paymentMethod" | "subtotalNpr" | "discountNpr" | "historicalAdjustmentNpr" | "totalNpr" | "issuedByUserId"> & {
   discountType: SaleDiscount["type"] | null;
   recordedAt: Date;
 };
@@ -18,7 +18,8 @@ export function productDeltas(items: OrderItemSnapshot[], subtotalPaisa: number,
     const gross = grosses[index];
     const discount = item.discountAllocatedNpr == null ? discounts[index] : nprToPaisa(item.discountAllocatedNpr);
     const cost = item.estimatedUnitCostNpr == null ? 0 : nprToPaisa(item.estimatedUnitCostNpr) * item.quantity;
-    return { item, discount, revenue: gross - discount, cost, unknownCost: item.estimatedUnitCostNpr == null ? item.quantity : 0 };
+    const historicalIncrease = nprToPaisa(item.historicalIncreaseAllocatedNpr ?? 0);
+    return { item, discount, revenue: gross - discount + historicalIncrease, cost, unknownCost: item.estimatedUnitCostNpr == null ? item.quantity : 0 };
   });
 }
 
@@ -47,6 +48,7 @@ export function applyCheckoutAnalytics(
   const gross = nprToPaisa(event.subtotalNpr);
   const net = nprToPaisa(event.totalNpr);
   const discount = nprToPaisa(event.discountNpr);
+  const increase = nprToPaisa(Math.max(0, -(event.historicalAdjustmentNpr ?? 0)));
   const dineIn = event.orderType === "dine_in";
   const productSales = productDeltas(event.items, gross, discount);
   const totals = {
@@ -60,6 +62,7 @@ export function applyCheckoutAnalytics(
       customerLinkedOrderCount: customerId ? 1 : 0, walkInOrderCount: customerId ? 0 : 1,
     }),
     payments: { [event.paymentMethod]: increments({ salesPaisa: net, orderCount: 1 }) },
+    ...(increase ? increments({ historicalIncreasePaisa: increase }) : {}),
   };
   const days = { businessDate: period.businessDate, dayOfWeek: period.dayOfWeek, dayOfWeekNumber: period.dayOfWeekNumber };
   transaction.set(daily, { ...scope, ...days, ...totals, createdAt: previous.get(daily.path)?.createdAt ?? timestamp, updatedAt }, { merge: true });

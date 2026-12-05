@@ -1,3 +1,5 @@
+import type { OrderType, PaymentMethod } from "@/types/sales";
+
 export const importTypes = {
   sales: "Historical sales", customers: "Customers", expenses: "Expenses", inventory: "Inventory movements",
 } as const;
@@ -51,6 +53,14 @@ export const importFields: Record<ImportType, ImportField[]> = {
 };
 
 export const importDateFormats = ["auto", "YYYY-MM-DD", "YYYY/MM/DD", "DD/MM/YYYY", "MM/DD/YYYY"] as const;
+export function simpleSalesColumns(type: ImportType, headers: string[]) {
+  if (type !== "sales" || headers.length !== 4) return null;
+  const names = headers.map((name) => name.trim().toLowerCase());
+  const fields = ["time", "customer", "items", "total"] as const;
+  if (!fields.every((name) => names.includes(name))) return null;
+  return { time: names.indexOf("time"), customer: names.indexOf("customer"), items: names.indexOf("items"), total: names.indexOf("total") };
+}
+
 export type ImportStatus = "uploaded" | "validating" | "ready" | "importing" | "completed" | "completed_with_errors" | "failed";
 export type ReviewOptions = {
   mapping: Record<string, number>;
@@ -59,11 +69,17 @@ export type ReviewOptions = {
   totalMode: "order" | "line";
   createCustomers: boolean;
   aliases: { branch: string; product: string; staff: string };
+  saleDefaults?: { branchId: string; orderType: OrderType | ""; paymentMethod: PaymentMethod | "" };
 };
 export const importIssuePageSize = 20;
+export const importPreviewPageSize = 12;
 export type ImportIssue = { row: number; status: "error" | "warning"; message: string; source: string };
 export type ImportPreview = {
-  rows: { row: number; date: string; branch: string; record: string; details: string }[];
+  rows: { row: number; date: string; branch: string; record: string; details: string; sale?: {
+    occurred: string; customer: string | null; subtotalNpr: number; reportedTotalNpr: number; adjustmentNpr: number;
+    items: { name: string; quantity: number; unitPriceNpr: number }[];
+  } }[];
+  normalizedCount?: number;
   issues: ImportIssue[];
   issueCount: number;
   warnings: string[];

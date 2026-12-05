@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { confirmPasswordReset, getAuth } from "firebase/auth";
+import { applyActionCode, confirmPasswordReset, getAuth } from "firebase/auth";
 import { importFixture } from "../helpers/import-fixture.mjs";
 
-const { accounts, db, setup, close, ids, password, scope, request } =
+const { accounts, adminAuth, db, setup, close, ids, password, scope, request } =
   importFixture();
 const tableId = `${ids.cafe}-smoke-table`;
 const categoryId = `${ids.cafe}-smoke-menu`;
 const cakeId = `${ids.cafe}-smoke-cake`;
-const widths = [320, 390, 768, 1024, 1440];
+const widths = [320, 360, 390, 768, 1024, 1440];
 
 test.beforeAll(async () => {
   await setup(["owner", "admin", "staff", "outsider", "reset", "customer"]);
@@ -119,6 +119,20 @@ test("owner registration and onboarding normalize values and create one workspac
   await page.getByLabel("Confirm password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page).toHaveURL(/\/onboarding$/);
+  const codeEndpoint = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/emulator/v1/projects/demo-tastetrack/oobCodes`;
+  async function verificationCodes() {
+    const { oobCodes } = await (await fetch(codeEndpoint)).json();
+    return oobCodes.filter((entry) => entry.email === email && entry.requestType === "VERIFY_EMAIL");
+  }
+  await expect.poll(async () => (await verificationCodes()).length).toBe(1);
+  await page.getByRole("button", { name: "Resend verification email" }).click();
+  await expect(page.getByText("Verification email sent. Check your inbox.")).toBeVisible();
+  const codes = await verificationCodes();
+  expect(codes).toHaveLength(2);
+  await applyActionCode(getAuth(accounts.owner.client), codes.at(-1).oobCode);
+  await page.getByRole("button", { name: "Check verification" }).click();
+  await expect(page.getByText("Email verified.", { exact: true })).toBeVisible();
+  expect((await adminAuth.getUserByEmail(email)).emailVerified).toBe(true);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Cafe name (required)").fill("  Readiness Cafe  ");
   await page.getByLabel("Cafe phone").fill("123");
@@ -158,6 +172,11 @@ test("owner registration and onboarding normalize values and create one workspac
   );
   await page.goto("/onboarding");
   await expect(page).toHaveURL(/\/dashboard$/);
+  await page.getByLabel("Profile menu").click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/login");
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login\?next=/);
 });
 
 test("login and reset validate email, and reset keeps account existence private", async ({
@@ -352,7 +371,7 @@ test("saved item removal, cancellation and double-click checkout remain consiste
   );
 });
 
-test("core workflows fit all five viewport widths", async ({ page }) => {
+test("core workflows fit all requested and narrow viewport widths", async ({ page }) => {
   test.setTimeout(90_000);
   const routes = [
     ["/dashboard", "Business overview"],
@@ -410,4 +429,85 @@ test("disabled profile blocks the API and Starter hides locked navigation", asyn
   } finally {
     await context.close();
   }
+});
+
+test("platform administration works without cafe membership and manages real cafe, plan and user status", async ({ page }) => {
+  test.setTimeout(90_000);
+  const admin = accounts.admin;
+  const cafeName = `Readiness ${ids.cafe}`;
+  const statusEndpoint = "/api/platform/users";
+  await db.doc(`platformUsers/${admin.uid}`).set({ uid: admin.uid, role: "super_admin", status: "active" });
+  await db.doc(`cafes/${ids.cafe}`).update({ name: cafeName, createdAt: new Date() });
+  await db.doc(`subscriptions/${ids.cafe}`).update({ createdAt: new Date() });
+
+  const denied = await request(statusEndpoint, { body: { action: "list" } });
+  expect(denied.status).toBe(403);
+  await login(page, admin.email, "/dashboard");
+  await expect(page).toHaveURL(/\/super-admin$/);
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/super-admin$/);
+  await db.doc(`cafeMemberships/${ids.cafe}__${admin.uid}`).delete();
+  await page.reload();
+  await expect(page.getByText("Registered cafes", { exact: true })).toBeVisible();
+  await checkWidths(page, "/super-admin");
+  await page.goto("/super-admin/cafes");
+  await page.getByLabel("Cafe name starts with").fill(cafeName);
+  await page.getByLabel("Cafe status", { exact: true }).selectOption("active");
+  await page.getByRole("button", { name: "Search" }).click();
+  const cafe = page.getByRole("row").filter({ hasText: cafeName });
+  await expect(cafe).toHaveCount(1);
+  await checkWidths(page, "/super-admin/cafes");
+  await cafe.getByRole("button", { name: "Suspend", exact: true }).click();
+  const modal = page.getByRole("dialog");
+  await expect(modal).toBeVisible();
+  await modal.getByRole("button", { name: "Suspend cafe", exact: true }).click();
+  await expect(cafe).toHaveCount(0);
+  await page.getByLabel("Cafe status", { exact: true }).selectOption("suspended");
+  await expect(cafe).toBeVisible();
+  await cafe.getByRole("button", { name: "Activate", exact: true }).click();
+  await modal.getByRole("button", { name: "Activate cafe", exact: true }).click();
+  await expect(cafe).toHaveCount(0);
+
+  await page.goto("/super-admin/subscriptions");
+  await page.getByLabel("Subscription status", { exact: true }).selectOption("active");
+  await page.getByLabel("Cafe ID", { exact: true }).fill(ids.cafe);
+  await page.getByRole("button", { name: "Search" }).click();
+  const subscription = page.getByRole("row").filter({ hasText: cafeName });
+  await subscription.getByRole("button", { name: "Change plan" }).click();
+  await modal.getByLabel("Plan", { exact: true }).selectOption("growth");
+  await modal.getByRole("button", { name: "Save plan" }).click();
+  await expect(subscription).toContainText("Growth");
+  await page.goto("/super-admin/plans");
+  await expect(page.getByRole("heading", { name: "Growth", exact: true })).toBeVisible();
+
+  await page.goto("/super-admin/users");
+  await page.getByLabel("Account email").fill(accounts.owner.email);
+  await page.getByLabel("Account status").selectOption("active");
+  await page.getByRole("button", { name: "Search" }).click();
+  const ownerRow = page.getByRole("listitem").filter({ hasText: accounts.owner.email });
+  await ownerRow.getByRole("button", { name: "Disable", exact: true }).click();
+  await modal.getByRole("button", { name: "Disable access" }).click();
+  await expect(ownerRow).toHaveCount(0);
+  const blocked = await request("/api/analytics/performance", { body: { cafeId: ids.cafe, preset: "today" } });
+  expect(blocked.status).toBe(403);
+  await page.getByLabel("Account status").selectOption("disabled");
+  await expect(ownerRow).toContainText("Disabled");
+  await checkWidths(page, "/super-admin/users");
+  await ownerRow.getByRole("button", { name: "Enable", exact: true }).click();
+  await modal.getByRole("button", { name: "Enable access" }).click();
+  await expect(ownerRow).toHaveCount(0);
+  expect((await db.doc(`users/${accounts.owner.uid}`).get()).get("status")).toBe("active");
+  expect((await request(statusEndpoint, { who: "admin", body: { action: "status", uid: admin.uid, status: "disabled" } })).status).toBe(403);
+});
+
+test("a revoked session is denied and a fresh login restores access", async ({ page }) => {
+  const { authTime } = await accounts.owner.user.getIdTokenResult();
+  await expect.poll(() => Date.now()).toBeGreaterThanOrEqual(Date.parse(authTime) + 1000);
+  await adminAuth.revokeRefreshTokens(accounts.owner.uid);
+  const body = { cafeId: ids.cafe, preset: "today" };
+  const result = await request("/api/analytics/performance", { body });
+  expect(result.status).toBe(401);
+  await login(page, accounts.owner.email, "/dashboard");
+  await expect(page.getByRole("region", { name: "Business Performance Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Financial trend" })).toBeVisible();
 });

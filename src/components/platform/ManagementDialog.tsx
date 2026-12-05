@@ -19,6 +19,7 @@ export function ManagementDialog({
   children?: React.ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const confirming = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
 
@@ -29,6 +30,8 @@ export function ManagementDialog({
   }, []);
 
   async function confirm() {
+    if (confirming.current) return;
+    confirming.current = true;
     setBusy(true);
     setError(false);
     try {
@@ -39,6 +42,7 @@ export function ManagementDialog({
       if (process.env.NODE_ENV === "development") console.warn("TasteTrack management action", error);
       setError(true);
       setBusy(false);
+      confirming.current = false;
     }
   }
 

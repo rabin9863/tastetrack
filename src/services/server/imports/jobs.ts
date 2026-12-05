@@ -6,10 +6,10 @@ import {
 import { customerIdentityScanLimit, customerPhone, legacyCustomerPhones, legacyPhoneValues, phoneLookupState } from "@/services/server/customerIdentity";
 import { authorizeImport, salesId, SalesRequestError } from "@/services/server/salesAccess";
 import { runIdempotentTransaction } from "@/services/server/transactions";
-import { importIssuePageSize as issuePageSize, importTypes, type ImportHistoryEntry, type ImportIssue, type ImportJob, type ImportType, type ReviewOptions } from "@/types/imports";
+import { importIssuePageSize as issuePageSize, importPreviewPageSize, importTypes, simpleSalesColumns, type ImportHistoryEntry, type ImportIssue, type ImportJob, type ImportType, type ReviewOptions } from "@/types/imports";
 import { normalizeNepalPhoneNumber } from "@/utils/phone";
-import { cleanText, readCsv, type CsvRow } from "./csv";
-import { defaultOptions, normalizeRows, referencesFrom, reviewOptions, type ImportRecord } from "./normalize";
+import { cleanText, digest, readCsv, type CsvRow } from "./csv";
+import { defaultOptions, normalizeRows, referencesFrom, reviewOptions, simpleSaleContact, type ImportRecord } from "./normalize";
 import { sourceFingerprint, sourceMarkers, writeImportRecord } from "./write";
 
 const historySize = 20;
@@ -114,7 +114,7 @@ export async function uploadImport(db: Firestore, uid: string, request: Request)
     const record: StoredJob = {
       cafeId, branchId, branchName, importType, fileName, fileHash: parsed.fileHash, rawParts: parts.length,
       createdByUserId: uid, createdByName: actor.userName || uid, confirmedByName: null, confirmedByUserId: null, createdAt: now, updatedAt: now, completedAt: null,
-      status: "uploaded", headers: parsed.headers, options: defaultOptions(importType, parsed.headers),
+      status: "uploaded", headers: parsed.headers, options: defaultOptions(importType, parsed.headers, branchId ?? ""),
       preview: null, errors: [], totalRows: parsed.rows.length, validRows: 0, invalidRows: 0,
       importedRows: 0, importedRecords: 0, skippedRows: 0, failedRows: 0, unitCount: 0, cursor: 0, revision: null, part: 0, offset: 0,
       validationStartedAt: null,
@@ -142,9 +142,11 @@ async function loadReferences(db: Firestore, cafeId: string, job: StoredJob, row
     return referencesFrom(snapshot.docs, name);
   }
   const { importType } = job;
+  const simple = simpleSalesColumns(importType, job.headers);
   const phoneIndex = options.mapping.phone;
   const phones = new Set(rows.flatMap(({ cells }) => {
-    const phone = cells[phoneIndex] ? normalizeNepalPhoneNumber(cells[phoneIndex]).normalized : null;
+    const phone = simple ? simpleSaleContact(cells[simple.customer]).phone
+      : cells[phoneIndex] ? normalizeNepalPhoneNumber(cells[phoneIndex]).normalized : null;
     return phone ? [phone] : [];
   }));
   async function customerCounts() {
@@ -173,10 +175,11 @@ async function loadReferences(db: Firestore, cafeId: string, job: StoredJob, row
   }
   const [branch, product, staff, inventory, customers] = await Promise.all([
     references(BRANCHES_COLLECTION, importType !== "customers"), references(MENU_ITEMS_COLLECTION, importType === "sales"),
-    references(STAFF_PROFILES_COLLECTION, importType === "sales", "displayName"),
+    references(STAFF_PROFILES_COLLECTION, importType === "sales" && !simple, "displayName"),
     references(INVENTORY_ITEMS_COLLECTION, importType === "inventory"), customerCounts(),
   ]);
-  if (job.branchId && !branch.some(({ id }) => id === job.branchId)) throw new SalesRequestError("The selected branch is no longer available.", 403);
+  const selected = options.saleDefaults?.branchId ?? job.branchId;
+  if (selected && !branch.some(({ id }) => id === selected)) throw new SalesRequestError("The selected branch is no longer available.", 403);
   return { branch, product, staff, inventory, customers };
 }
 
@@ -190,6 +193,7 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
       throw new SalesRequestError("Validation is already running for this job.", 409);
     }
     const options = reviewOptions(stored.importType, stored.headers, requested);
+    if (options.saleDefaults) await getBranch(transaction, db, cafeId, options.saleDefaults.branchId);
     transaction.update(job, { status: "validating", revision, options, preview: null, errors: [], validRows: 0, invalidRows: 0,
       validationStartedAt: Timestamp.now(), updatedAt: FieldValue.serverTimestamp() });
     return { stored, options };
@@ -199,7 +203,9 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
     if (blobs.some((blob) => !blob.exists)) throw new SalesRequestError("This upload has expired. Upload the CSV again.", 409);
     const rows: CsvRow[] = blobs.flatMap((blob) => JSON.parse(blob.get("json")));
     const refs = await loadReferences(db, cafeId, stored, rows, options);
-    const result = normalizeRows({ cafeId, type: stored.importType, target: stored.branchId, fileHash: stored.fileHash,
+    const simple = simpleSalesColumns(stored.importType, stored.headers);
+    const fileHash = simple ? digest(rows.map(({ cells }) => [cells[simple.time], cells[simple.customer], cells[simple.items], cells[simple.total]])) : stored.fileHash;
+    const result = normalizeRows({ cafeId, type: stored.importType, target: stored.branchId, fileHash,
       headers: stored.headers, rows, options, refs });
     const issues = result.issues;
     let invalidRows = result.invalidRows;
@@ -230,6 +236,7 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
     const review = stage(job, revision);
     const parts = invalidRows ? [] : segments(result.records);
     const report = blocks(issues, issuePageSize);
+    const previews = simple ? blocks(result.previewRows.slice(importPreviewPageSize), importPreviewPageSize) : [];
     await db.runTransaction(async (transaction) => {
       await authorizeImport(transaction, db, uid, cafeId);
       const current = jobState(await transaction.get(job), cafeId);
@@ -240,6 +247,7 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
     const staged = [
       ...parts.map((json, index) => ({ ref: review.collection("importRecords").doc(String(index)), json })),
       ...report.map((values, index) => ({ ref: review.collection("importReports").doc(String(index)), json: JSON.stringify(values) })),
+      ...previews.map((values, index) => ({ ref: review.collection("importReports").doc(`preview-${index + 1}`), json: JSON.stringify(values) })),
     ];
     for (const group of blocks(staged, 30)) {
       const batch = db.batch();
@@ -366,6 +374,17 @@ export async function readImports(db: Firestore, uid: string, request: Request) 
   if (id) {
     const ref = jobs(db).doc(salesId(id));
     const stored = await readJob(db, uid, cafeId, ref);
+    const previewPage = query.get("preview");
+    if (previewPage !== null && stored.revision && stored.preview) {
+      const index = Number(previewPage);
+      if (!Number.isInteger(index) || index < 0 || index >= Math.ceil((stored.preview.normalizedCount ?? 0) / importPreviewPageSize)) {
+        throw new SalesRequestError("The preview page is unavailable.", 404);
+      }
+      if (index === 0) return { rows: stored.preview.rows };
+      const report = await stage(ref, stored.revision).collection("importReports").doc(`preview-${index}`).get();
+      if (!report.exists) throw new SalesRequestError("The preview page is unavailable.", 404);
+      return { rows: JSON.parse(report.get("json")) };
+    }
     const page = query.get("issues");
     if (page !== null && stored.revision && stored.preview) {
       const index = Number(page);

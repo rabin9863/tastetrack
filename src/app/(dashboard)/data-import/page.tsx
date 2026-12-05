@@ -140,7 +140,7 @@ function ImportWorkspace({ cafeId, user, branches }: { cafeId: string; user: Use
       {busy && <p className="rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-950" role="status">{busy}</p>}
     </div>
     {error && <p className="rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-900" role="alert">{error}</p>}
-    {job && <ImportReview key={`${job.id}-${job.revision ?? ""}`} job={job} busy={Boolean(busy)} api={api} onValidate={validate} onProcess={process}
+    {job && <ImportReview key={`${job.id}-${job.revision ?? ""}`} job={job} branches={branches} busy={Boolean(busy)} api={api} onValidate={validate} onProcess={process}
       onRefresh={() => void run("Loading import job…", async (signal) => {
         const data = await api<JobResponse>({ jobId: job.id }, { signal });
         if (!signal.aborted) setJob(data.job);

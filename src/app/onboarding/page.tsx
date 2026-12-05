@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Building2, Check, CreditCard } from "lucide-reac
 import { AccountState } from "@/components/auth/AccountState";
 import { AuthLoadingState } from "@/components/auth/AuthLoadingState";
 import { AuthField } from "@/components/auth/AuthField";
+import { EmailVerification } from "@/components/auth/EmailVerification";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -93,6 +94,7 @@ export default function OnboardingPage() {
       <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:py-16">
         <h1 className="text-4xl font-semibold tracking-tight text-slate-950">Set up your cafe</h1>
         <p className="mt-3 text-sm text-slate-600">Create your workspace, primary branch, and trial subscription.</p>
+        <div className="mt-4"><EmailVerification /></div>
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
           <ol className="flex gap-2 self-start overflow-auto rounded-2xl border border-slate-200 bg-white p-3 md:block md:space-y-1" aria-label="Setup steps">
             {steps.map((label, index) => (

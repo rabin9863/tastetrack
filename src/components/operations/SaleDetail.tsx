@@ -50,6 +50,9 @@ function SaleTotals({ sale }: { sale: Bill | Order }) {
     <dl className="space-y-2 border-t border-slate-200 pt-4 text-sm tabular-nums">
       <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatSaleNpr(sale.subtotalNpr)}</dd></div>
       <div className="flex justify-between gap-3"><dt>Discount{percentage !== null && ` (${percentage}%)`}</dt><dd>{formatSaleNpr(sale.discountNpr)}</dd></div>
+      {(sale.historicalAdjustmentNpr ?? 0) < 0 && <div className="flex justify-between gap-3">
+        <dt>Historical adjustment</dt><dd>+{formatSaleNpr(Math.abs(sale.historicalAdjustmentNpr!))}</dd>
+      </div>}
       <div className="flex justify-between gap-3 border-t border-slate-200 pt-3 text-lg font-bold"><dt>Grand total</dt><dd>{formatSaleNpr(sale.totalNpr)}</dd></div>
     </dl>
   );

@@ -29,6 +29,7 @@ export interface OrderItemSnapshot {
   categoryId: string | null;
   categoryNameSnapshot?: string | null;
   discountAllocatedNpr?: number;
+  historicalIncreaseAllocatedNpr?: number;
   unitPriceNpr: number;
   estimatedUnitCostNpr: number | null;
   quantity: number;
@@ -62,6 +63,7 @@ interface SaleFields {
   itemQuantity: number;
   subtotalNpr: number;
   discountNpr: number;
+  historicalAdjustmentNpr?: number;
   totalNpr: number;
   createdAt: FirestoreDate;
 }

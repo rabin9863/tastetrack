@@ -10,6 +10,8 @@ import {
 import {
   importDateFormats,
   importFields,
+  importPreviewPageSize,
+  simpleSalesColumns,
   type ImportIssue,
   type ImportPreview,
   type ImportType,
@@ -20,6 +22,7 @@ import type {
   OrderType,
   PaymentMethod,
 } from "@/types/sales";
+import { orderTypes, paymentMethods } from "@/types/sales";
 import { SalesRequestError } from "@/services/server/salesAccess";
 import { nepalBusinessPeriod, nepalStartOfDay } from "@/utils/nepalDate";
 import { normalizeNepalPhoneNumber } from "@/utils/phone";
@@ -79,6 +82,7 @@ type Sale = Occurred & {
   subtotalNpr: number;
   discountNpr: number;
   totalNpr: number;
+  historicalAdjustmentNpr?: number;
   createCustomer: boolean;
 };
 export type ImportRecord =
@@ -110,7 +114,14 @@ function requireValue(condition: unknown, message: string): asserts condition {
 export function defaultOptions(
   type: ImportType,
   headers: string[],
+  branchId = "",
 ): ReviewOptions {
+  const simple = simpleSalesColumns(type, headers);
+  if (simple) return {
+    ...defaultOptions(type, []),
+    mapping: simple,
+    saleDefaults: { branchId, orderType: "", paymentMethod: "" },
+  };
   const mapping: ReviewOptions["mapping"] = {};
   const used = new Set<number>();
   for (const field of importFields[type]) {
@@ -142,17 +153,15 @@ export function reviewOptions(
   input: unknown,
 ): ReviewOptions {
   const data = input as Partial<ReviewOptions> | null;
+  const simple = simpleSalesColumns(type, headers);
   requireValue(
-    data &&
-      typeof data.mapping === "object" &&
-      data.mapping &&
-      !Array.isArray(data.mapping),
+    data && (simple || (typeof data.mapping === "object" && data.mapping && !Array.isArray(data.mapping))),
     "Map the required CSV columns.",
   );
   const mapping: ReviewOptions["mapping"] = {};
   const used = new Set<number>();
-  for (const field of importFields[type]) {
-    const index = data.mapping[field.key];
+  for (const field of simple ? [] : importFields[type]) {
+    const index = data.mapping?.[field.key];
     if (index === undefined) {
       requireValue(!field.required, `Map the ${field.label} column.`);
       continue;
@@ -174,7 +183,7 @@ export function reviewOptions(
     "Map an inventory item name or SKU.",
   );
   const options = defaultOptions(type, []);
-  options.mapping = mapping;
+  options.mapping = simple ?? mapping;
   requireValue(
     data.dateFormat && importDateFormats.includes(data.dateFormat),
     "Choose a supported date format.",
@@ -183,6 +192,14 @@ export function reviewOptions(
   options.discountMode = data.discountMode === "line" ? "line" : "order";
   options.totalMode = data.totalMode === "line" ? "line" : "order";
   options.createCustomers = data.createCustomers === true;
+  if (simple) {
+    const defaults = data.saleDefaults;
+    requireValue(defaults && typeof defaults.branchId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(defaults.branchId),
+      "Choose a default branch.");
+    requireValue(typeof defaults.orderType === "string" && Object.hasOwn(orderTypes, defaults.orderType), "Choose a default order type.");
+    requireValue(typeof defaults.paymentMethod === "string" && Object.hasOwn(paymentMethods, defaults.paymentMethod), "Choose a default payment method.");
+    options.saleDefaults = { branchId: defaults.branchId, orderType: defaults.orderType, paymentMethod: defaults.paymentMethod };
+  }
   for (const key of ["branch", "product", "staff"] as const) {
     const aliases = data.aliases?.[key] ?? "";
     requireValue(
@@ -273,7 +290,7 @@ function dateTime(
   const day = nepalStartOfDay(date);
   if (!time) return { date, sourceDate: date, occurred: day.toISOString() };
   const clock =
-    /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(Z|[+-](?:0\d|1[0-4]):[0-5]\d)?$/i.exec(
+    /^(\d{1,2}):([0-5]\d)(?::([0-5]\d)(\.\d{1,3})?)?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/i.exec(
       time,
     );
   requireValue(
@@ -281,7 +298,7 @@ function dateTime(
     "Use 24-hour time such as 14:30 or 14:30+05:45.",
   );
   const occurred = new Date(
-    `${date}T${clock[1].padStart(2, "0")}:${clock[2]}:${clock[3] ?? "00"}${clock[4]?.toUpperCase() ?? "+05:45"}`,
+    `${date}T${clock[1].padStart(2, "0")}:${clock[2]}:${clock[3] ?? "00"}${clock[4] ?? ""}${clock[5]?.toUpperCase() ?? "+05:45"}`,
   );
   requireValue(
     !Number.isNaN(occurred.getTime()),
@@ -292,6 +309,31 @@ function dateTime(
     sourceDate: date,
     occurred: occurred.toISOString(),
   };
+}
+
+function simpleSaleTime(raw: string, format: ReviewOptions["dateFormat"]) {
+  const stamp = /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4})(?:[ T,]+(\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)(?:\s*(AM|PM))?(?:\s*(Z|[+-]\d{2}:?\d{2}))?)?$/i.exec(raw);
+  requireValue(stamp, "Use a date and time such as 2026-11-28 14:30.");
+  const [, date, clock, meridiem, offset] = stamp;
+  let time = clock ?? "";
+  if (meridiem) {
+    const [hour, ...rest] = time.split(":");
+    requireValue(Number(hour) >= 1 && Number(hour) <= 12, "Use an hour from 1 to 12 with AM or PM.");
+    const converted = Number(hour) % 12 + (meridiem.toUpperCase() === "PM" ? 12 : 0);
+    time = [converted, ...rest].join(":");
+  }
+  if (offset) time += offset.replace(/^([+-]\d{2})(\d{2})$/, "$1:$2");
+  return dateTime(date, time, format);
+}
+
+export function simpleSaleContact(raw: string) {
+  if (!raw || /^unknown\s*\(\s*unknown\s*\)$/i.test(raw)) return { name: "", phone: null, email: null };
+  const suffix = /^(.*?)\s*\(([+\d\s-]+)\)$/.exec(raw);
+  if (suffix) {
+    const phone = normalizeNepalPhoneNumber(suffix[2]).normalized;
+    if (phone) return { name: cleanText(suffix[1]), phone, email: null };
+  }
+  return { name: raw, phone: null, email: null };
 }
 
 function money(value: string, label: string, optional = false) {
@@ -449,6 +491,7 @@ function sourceValues(row: CsvRow, options: ReviewOptions, headers: string[]) {
     "payment",
     "orderType",
     "item",
+    "items",
     "unit",
     "movement",
   ];
@@ -491,6 +534,7 @@ export function normalizeRows(input: {
 }) {
   const { cafeId, type, target, fileHash, headers, rows, options, refs } =
     input;
+  const simple = simpleSalesColumns(type, headers);
   const overrides = {
     branch: aliasLinks(
       options.mapping.branch === undefined ? "" : options.aliases.branch,
@@ -596,10 +640,70 @@ export function normalizeRows(input: {
       "Movement history updates analytics only. Adjustment quantities are signed changes in the item’s current unit.",
     );
   let missingIdentifiers = false;
+  if (simple) {
+    const defaults = options.saleDefaults;
+    requireValue(defaults?.orderType && defaults.paymentMethod, "Choose the historical sales defaults.");
+    requireValue(refs.branch.some(({ id }) => id === defaults.branchId), "The default branch is unavailable in this cafe.");
+    warnings.push("Each row is one order. Sales with a name only retain it on the bill. A valid Nepal mobile number can link a customer.");
+  }
 
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const get = (key: string) => row.cells[options.mapping[key]] ?? "";
     try {
+      if (simple && options.saleDefaults) {
+        const { branchId, orderType, paymentMethod } = options.saleDefaults;
+        requireValue(orderType && paymentMethod, "Choose the historical sales defaults.");
+        const { date, occurred } = simpleSaleTime(row.cells[simple.time], options.dateFormat);
+        const contact = simpleSaleContact(row.cells[simple.customer]);
+        if (contact.name) requiredText(contact.name, "Customer name");
+        const rawItems = row.cells[simple.items].split("|");
+        requireValue(rawItems.length <= MAX_CART_LINES, `Use at most ${MAX_CART_LINES} items per order.`);
+        const items: Sale["items"] = rawItems.map((raw) => {
+          const parts = /^(.+?)\s+[x×]\s*(\d+)\s*\(\s*(?:(?:Rs\.?|NPR)\s*)?([\d,.]+)\s*\)$/i.exec(raw.trim());
+          requireValue(parts, `Malformed item “${raw.trim().slice(0, 120)}”. Use Product x2 (Rs. 165).`);
+          const name = requiredText(parts[1].trim(), "Product name");
+          const quantity = saleQuantity(parts[2]);
+          const unitPriceNpr = money(parts[3], "Unit price")!;
+          const choice = overrides.product.get(normalizedKey(name)) ?? matching(refs.product, name);
+          const menuItemId = choice?.id ?? `historical-${digest(cafeId, normalizedKey(name), "").slice(0, 32)}`;
+          const lineSubtotalNpr = calculateLineTotal(unitPriceNpr, quantity) / 100;
+          return { name, quantity, unitPriceNpr, menuItemId, categoryId: choice?.categoryId ?? null,
+            categoryNameSnapshot: null, estimatedUnitCostNpr: null, lineSubtotalNpr, lineTotalNpr: lineSubtotalNpr, discountAllocatedNpr: 0 };
+        });
+        const { subtotalNpr } = calculateSale(items, null);
+        const totalNpr = money(row.cells[simple.total].replace(/^(?:Rs\.?|NPR)\s*/i, ""), "Reported total")!;
+        const subtotalPaisa = nprToPaisa(subtotalNpr);
+        const adjustment = subtotalPaisa - nprToPaisa(totalNpr);
+        const gross = items.map(({ lineSubtotalNpr }) => nprToPaisa(lineSubtotalNpr));
+        const weights = subtotalPaisa ? gross : items.map(({ quantity }) => quantity);
+        const allocations = allocateDiscount(weights, weights.reduce((sum, weight) => sum + weight, 0), Math.abs(adjustment));
+        items.forEach((item, index) => {
+          const allocation = allocations[index];
+          item.discountAllocatedNpr = adjustment > 0 ? allocation / 100 : 0;
+          if (adjustment < 0) item.historicalIncreaseAllocatedNpr = allocation / 100;
+          item.lineTotalNpr = (gross[index] - Math.sign(adjustment) * allocation) / 100;
+        });
+        if (items.some(({ menuItemId }) => menuItemId.startsWith("historical-"))) {
+          issue(row, "warning", "Unmatched products will use historical-only references.");
+        }
+        if (adjustment) issue(row, "warning", "The reported total differs from the item subtotal. A historical adjustment reconciles the difference.");
+        const createCustomer = Boolean(options.createCustomers && contact.name);
+        tallyContact(row, contact, createCustomer);
+        for (const { menuItemId } of items) {
+          (menuItemId.startsWith("historical-") ? unmatchedProducts : matchedProducts).add(menuItemId);
+        }
+        add({
+          kind: "sales", key: digest(cafeId, "simple-sales", fileHash, index), branchId, date, occurred, row: row.row, rowCount: 1,
+          sourceRows: [row.row], externalId: null, externalOrderNumber: null, externalBillNumber: null, items,
+          originalPaymentMethod: paymentMethod, paymentMethod, orderType, contact, tableName: null, staffName: "", staffProfileId: null,
+          subtotalNpr, discountNpr: Math.max(0, adjustment) / 100, totalNpr, historicalAdjustmentNpr: adjustment / 100, createCustomer,
+        }, [row], contact.name || "Walk-in", "");
+        previewRows.at(-1)!.sale = {
+          occurred, customer: contact.name || null, subtotalNpr, reportedTotalNpr: totalNpr, adjustmentNpr: adjustment / 100,
+          items: items.map(({ name, quantity, unitPriceNpr }) => ({ name, quantity, unitPriceNpr })),
+        };
+        continue;
+      }
       const externalId = get("externalId") || null;
       if (externalId) requiredText(externalId, "External record ID", 150);
       if (type === "customers") {
@@ -1033,7 +1137,8 @@ export function normalizeRows(input: {
   if (branchIds.has(null)) branches.push("Cafe-wide");
   previewRows.sort((a, b) => a.row - b.row);
   const preview: ImportPreview = {
-    rows: previewRows.slice(0, 12),
+    rows: previewRows.slice(0, importPreviewPageSize),
+    ...(simple ? { normalizedCount: previewRows.length } : {}),
     issues: issues.slice(0, 20),
     issueCount: issues.length,
     warnings,
@@ -1048,5 +1153,5 @@ export function normalizeRows(input: {
     from: dates[0] ?? null,
     through: dates.at(-1) ?? null,
   };
-  return { records, issues, preview, invalidRows: invalidRows.size };
+  return { records, issues, preview, previewRows, invalidRows: invalidRows.size };
 }

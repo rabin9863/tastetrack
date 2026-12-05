@@ -1,8 +1,10 @@
+import type { User } from "firebase/auth";
 import { INVENTORY_ITEMS_COLLECTION, STAFF_PROFILES_COLLECTION } from "@/constants/firestore";
 import { listAnalytics, type AnalyticsReadScope } from "@/services/analytics";
 import { readCoreRecordsById, type CoreCursor, type CorePage } from "@/services/coreFirestore";
 import type { AnalyticsRecords } from "@/types/analytics";
-import type { InventoryItem, StaffProfile } from "@/types/coreDomain";
+import { postSale } from "@/services/sales";
+import type { ExpenseCategory, InventoryItem, StaffProfile } from "@/types/coreDomain";
 import { type AnalyticsRange, wholeMonths } from "@/utils/analyticsView";
 
 type PeriodKind = "daily" | "monthly" | "hourly" | "profit";
@@ -32,6 +34,12 @@ export function readProfitPeriod(scope: AnalyticsReadScope, range: AnalyticsRang
   return wholeMonths(range)
     ? readAnalyticsPeriod("profit", scope, range.from.slice(0, 7), range.through.slice(0, 7), "monthly")
     : readAnalyticsPeriod("profit", scope, range.from, range.through, "daily");
+}
+
+export function readExpenseAnalytics(user: User, scope: AnalyticsReadScope, range: AnalyticsRange, previous: AnalyticsRange | null, categories = false) {
+  return postSale<{ total: number; previous: number | null; categories: Partial<Record<ExpenseCategory, number>> }>(
+    user, "/api/analytics/expenses", { ...scope, range, previous, categories },
+  );
 }
 
 export function readSalesTotalsPeriod(scope: AnalyticsReadScope, range: AnalyticsRange) {

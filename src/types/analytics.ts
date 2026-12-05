@@ -16,6 +16,7 @@ export interface SalesTotals {
   grossSalesPaisa: number;
   netSalesPaisa: number;
   discountPaisa: number;
+  historicalIncreasePaisa: number;
   orderCount: number;
   billCount: number;
   itemQuantity: number;

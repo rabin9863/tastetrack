@@ -87,7 +87,7 @@ export function comparisonText(current: number, previous: number | null) {
 
 export function emptySales(): SalesTotals {
   return {
-    grossSalesPaisa: 0, netSalesPaisa: 0, discountPaisa: 0, orderCount: 0, billCount: 0, itemQuantity: 0,
+    grossSalesPaisa: 0, netSalesPaisa: 0, discountPaisa: 0, historicalIncreasePaisa: 0, orderCount: 0, billCount: 0, itemQuantity: 0,
     discountedOrderCount: 0, fixedDiscountOrderCount: 0, percentageDiscountOrderCount: 0,
     dineInOrderCount: 0, takeawayOrderCount: 0, dineInSalesPaisa: 0, takeawaySalesPaisa: 0,
     customerLinkedOrderCount: 0, walkInOrderCount: 0, payments: {},

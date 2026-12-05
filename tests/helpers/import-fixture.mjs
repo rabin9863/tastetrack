@@ -17,6 +17,7 @@ export function importFixture() {
   }
   const prefix = `migration-${randomUUID().slice(0, 8)}`;
   const app = initializeAdminApp({ projectId }, prefix);
+  const adminAuth = getAdminAuth(app);
   const db = getAdminFirestore(app);
   const ids = Object.fromEntries(["cafe", "back", "main", "annex", "outside", "latte", "customer", "staff", "milk"]
     .map((key) => [key, `${prefix}-${key}`]));
@@ -37,7 +38,7 @@ export function importFixture() {
       const branchIds = role === "outsider" ? [ids.outside] : [ids.main, ids.annex];
       const email = `${prefix}-${role}@example.invalid`;
       const displayName = `Import ${role}`;
-      const { uid } = await getAdminAuth(app).createUser({ email, password, displayName });
+      const { uid } = await adminAuth.createUser({ email, password, displayName });
       await Promise.all([
         db.doc(`users/${uid}`).set({ uid, email, displayName, status: "active", createdAt: now, updatedAt: now }),
         db.doc(`cafeMemberships/${cafeId}__${uid}`).set({ cafeId, userId: uid, role: `cafe_${role === "outsider" ? "owner" : role}`,
@@ -98,5 +99,5 @@ export function importFixture() {
     return request("/api/imports", { who, body: { cafeId: ids.cafe, jobId: job.id, action, ...extra } });
   }
 
-  return { db, ids, accounts, setup, close, request, upload, action, scope, stock, date, slashDate, day: d, month: m, year: y, aggregate, password };
+  return { db, adminAuth, ids, accounts, setup, close, request, upload, action, scope, stock, date, slashDate, day: d, month: m, year: y, aggregate, password };
 }

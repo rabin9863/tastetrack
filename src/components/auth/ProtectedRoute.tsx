@@ -20,9 +20,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     } else if (["no_role", "pending_access", "missing_profile"].includes(accessStatus)) {
       router.replace("/pending-access");
     } else if (accessStatus === "active" && !canAccess) {
-      router.replace("/unauthorized");
+      router.replace(role === "super_admin" ? "/super-admin" : "/unauthorized");
     }
-  }, [accessStatus, canAccess, isAuthenticated, isLoading, pathname, router]);
+  }, [accessStatus, canAccess, isAuthenticated, isLoading, pathname, role, router]);
 
   if (isLoading || !isAuthenticated || (accessStatus === "active" && !canAccess)) {
     return <AuthLoadingState />;

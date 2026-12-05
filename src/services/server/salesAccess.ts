@@ -103,6 +103,23 @@ export async function authorizeAnalyticsRead(
   return plan;
 }
 
+export async function authorizePerformanceRead(
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string | null,
+) {
+  const records = await transaction.getAll(
+    ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+  );
+  const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, "dashboard:view");
+  const plan = activeSubscription(records[4], cafeId, new Date());
+  if (!plan || !hasPlanFeature(plan, "dashboard") || !hasPlanFeature(plan, "salesAnalytics")
+    || !hasPermission(actor.role, "analytics:sales:view")
+    || (actor.role === "cafe_staff" && (!branchId || !actor.branchIds?.includes(branchId)))) {
+    throw new SalesRequestError("Business performance is unavailable for this branch or subscription.", 403);
+  }
+  if (branchId) await requireCoreBranch(transaction, db, cafeId, branchId);
+  return { role: actor.role, plan };
+}
+
 export async function authorizeSale(
   transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string,
   permission: Permission, now: Date,

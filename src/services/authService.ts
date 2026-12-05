@@ -1,4 +1,4 @@
-import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
+import { createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { USERS_COLLECTION } from "@/constants/firestore";
 import { auth, db } from "@/lib/firebase/config";
@@ -19,6 +19,16 @@ export async function requestPasswordReset(email: string) {
   } catch (error) {
     if (!["auth/user-not-found", "auth/user-disabled"].includes(authErrorCode(error))) throw error;
   }
+}
+
+export function requestEmailVerification(user: User) {
+  return sendEmailVerification(user);
+}
+
+export async function checkEmailVerification(user: User) {
+  await user.reload();
+  if (user.emailVerified) await user.getIdToken(true);
+  return user.emailVerified;
 }
 
 export async function ensureUserProfile(user: User, displayName: string, phoneNumber: string | null) {

@@ -5,7 +5,7 @@ export default function WorkspacePage() {
   return (
     <>
       <PageHeader title="Spending" />
-      <EmptyState title="No spending history" description="Your spending history will appear after transactions are recorded." />
+      <EmptyState title="Spending analytics is planned" description="Customer spending reports require a connected transaction history." />
     </>
   );
 }

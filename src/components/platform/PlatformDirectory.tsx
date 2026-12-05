@@ -16,12 +16,19 @@ import { formatDate } from "@/services/cafeService";
 import { readDirectoryPage, type DirectoryMode } from "@/services/platformService";
 
 type Cursor = Parameters<typeof readDirectoryPage>[1];
+const statuses = {
+  cafes: ["pending", "active", "suspended", "rejected"],
+  subscriptions: ["trial", "active", "past_due", "suspended", "cancelled"],
+} as const;
 
 export function PlatformDirectory({ mode }: { mode: DirectoryMode }) {
   const [cursors, setCursors] = useState<Cursor[]>([null]);
+  const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("");
   const page = cursors.length;
   const cursor = cursors[page - 1];
-  const read = useCallback(() => readDirectoryPage(mode, cursor), [mode, cursor]);
+  const read = useCallback(() => readDirectoryPage(mode, cursor, filter, search), [mode, cursor, filter, search]);
   const { status, data, retry } = useWorkspaceRead(read);
   const isCafe = mode === "cafes";
   const title = isCafe ? "Cafes" : "Subscriptions";
@@ -31,10 +38,30 @@ export function PlatformDirectory({ mode }: { mode: DirectoryMode }) {
   return (
     <>
       <PageHeader title={title} description={isCafe ? "Review onboarded cafes and control workspace access." : "Manage plans, trial access, and subscription status."} />
+      <form className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4" onSubmit={(event) => {
+        event.preventDefault(); setCursors([null]); setSearch(draft.trim());
+      }}>
+        <label className="grid min-w-0 flex-1 basis-40 gap-1 text-sm font-medium">{isCafe ? "Cafe name starts with" : "Cafe ID"}
+          <input value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={128} placeholder={isCafe ? "Match capitalization" : undefined}
+            className="min-w-0 rounded-lg border border-slate-300 px-3 py-2" />
+        </label>
+        <label className="grid gap-1 text-sm font-medium">{isCafe ? "Cafe status" : "Subscription status"}
+          <select aria-label={isCafe ? "Cafe status" : "Subscription status"} value={filter} className="rounded-lg border border-slate-300 bg-white px-3 py-2" onChange={(event) => {
+            setFilter(event.target.value); setCursors([null]);
+          }}>
+            <option value="">All statuses</option>
+            {statuses[mode].map((status) => <option key={status} className="capitalize" value={status}>
+              {status[0].toUpperCase() + status.slice(1).replace("_", " ")}
+            </option>)}
+          </select>
+        </label>
+        <Button type="submit">Search</Button>
+      </form>
       {status === "loading" && <PanelSkeleton label={`Loading ${mode}`} />}
       {status === "error" && <ApplicationState title={`Unable to load ${mode}`} description="Check your connection or review platform permissions." onRetry={retry} />}
       {data && !data.rows.length && <EmptyState icon={isCafe ? Building2 : CreditCard}
-        title={isCafe ? "No cafes yet" : "No subscriptions yet"} description="New cafe workspaces appear after owner onboarding." />}
+        title={search || filter ? "No matching records" : isCafe ? "No cafes yet" : "No subscriptions yet"}
+        description={search || filter ? "Try a different search or status." : "New cafe workspaces appear after owner onboarding."} />}
       {data && data.rows.length > 0 && (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <div className="overflow-x-auto">

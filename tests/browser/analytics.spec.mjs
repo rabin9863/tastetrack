@@ -81,7 +81,13 @@ test.beforeAll(async () => {
   put("analyticsProfit", "annex-profit", profit(ids.annex, today, 45000, 25000, 16000));
   put("analyticsProfit", "shared-expenses", profit(null, today, 0, 0, 11000));
   put("analyticsProfit", "prior-profit", profit(ids.main, yesterday, 100000, 40000, 10000));
+  for (const [key, branchId, expenseDay, amountNpr] of [["main", ids.main, today, 190], ["annex", ids.annex, today, 160],
+    ["shared", null, today, 110], ["main-prior", ids.main, yesterday, 100]]) {
+    put("expenses", `expense-${key}`, { cafeId: ids.cafe, branchId, amountNpr, expenseDate: new Date(`${expenseDay}T00:00:00+05:45`) });
+  }
   const previousMonthEnd = shift(`${today.slice(0, 7)}-01`, -1);
+  put("expenses", "expense-last-month", { cafeId: ids.cafe, branchId: ids.main, amountNpr: 50,
+    expenseDate: new Date(`${previousMonthEnd}T00:00:00+05:45`), category: "rent" });
   put("analyticsProfit", "previous-month", { ...profit(ids.main, previousMonthEnd.slice(0, 7), 20000, 8000, 5000), periodType: "monthly" });
   for (const [index, name, unitsSold] of [[0, "Latte", 35], [1, "Cake", 8],
     ...Array.from({ length: 19 }, (_, index) => [index + 2, `Product ${index + 2}`, 1])]) {
@@ -124,37 +130,64 @@ async function login(page, target, user = "owner") {
 }
 
 function metric(container, label) {
-  return container.getByText(label, { exact: true }).locator("..");
+  return container.locator("dt").filter({ hasText: new RegExp(`^${label}$`) }).locator("..");
 }
 
-test("overview shows today's real performance, seven dates, branch totals, and a zero state", async ({ page }) => {
+test("overview compares all five KPIs by period, scopes expenses, and handles empty data", async ({ page }) => {
   await login(page, "/dashboard");
-  const todayPerformance = page.getByRole("region", { name: "Today's performance" });
-  await expect(metric(todayPerformance, "Net sales")).toContainText("NPR 1,250");
-  await expect(metric(todayPerformance, "Net sales")).toContainText("+25.0%");
-  await expect(metric(todayPerformance, "Customer visits")).toContainText("3");
-  await expect(metric(todayPerformance, "Bills")).toContainText("5");
-  await expect(metric(todayPerformance, "Average order value")).toContainText("NPR 250");
-  await expect(metric(todayPerformance, "Discounts")).toContainText("NPR 50");
-  await page.screenshot({ path: test.info().outputPath("overview.png") });
-  const trend = page.getByRole("region", { name: "Sales trend", exact: true });
+  const performance = page.getByRole("region", { name: "Business Performance Dashboard" });
+  const branch = page.getByLabel("Performance branch");
+  const period = page.getByLabel("Performance period");
+  const trend = page.getByRole("region", { name: "Financial trend", exact: true });
+  await expect(branch).toHaveValue("");
+  await expect(metric(performance, "Net sales")).toContainText("NPR 1,700");
+  await expect(metric(performance, "Total expenses")).toContainText("NPR 460");
+  await expect(metric(performance, "Net income")).toContainText("NPR 1,240");
+  await expect(metric(performance, "Average order value")).toContainText("NPR 242.86");
+  await expect(metric(performance, "Orders")).toContainText("7");
+  await expect(performance.getByText("Gross profit", { exact: true })).toHaveCount(0);
+  await expect(trend).toContainText("hourly sales coverage is incomplete");
+  await branch.selectOption(ids.main);
+  await expect(metric(performance, "Net sales")).toContainText("NPR 1,250");
+  await expect(metric(performance, "Net sales")).toContainText("Previous NPR 1,000");
+  await expect(metric(performance, "Net sales")).toContainText("Change +NPR 250 (+25.0%)");
+  await expect(metric(performance, "Total expenses")).toContainText("Change +NPR 90 (+90.0%)");
+  await expect(metric(performance, "Gross profit")).toContainText("NPR 750");
+  await expect(metric(performance, "COGS")).toContainText("NPR 500");
+  await expect(metric(performance, "Average order value")).toContainText("NPR 250");
+  await period.selectOption("last-7-days");
   await trend.getByText("View chart data").click();
-  await expect(trend.locator("details dd")).toHaveCount(7);
+  await expect(trend.locator("tbody tr")).toHaveCount(7);
   for (const value of ["NPR 300", "NPR 1,000", "NPR 1,250"]) {
-    await expect(trend.getByText(value, { exact: true })).toBeVisible();
+    await expect(trend.getByText(value, { exact: true }).first()).toBeVisible();
   }
-  await page.getByLabel("Analytics branch").selectOption(ids.annex);
-  await expect(metric(todayPerformance, "Net sales")).toContainText("NPR 450");
-  await page.getByLabel("Analytics branch").selectOption("all");
-  await expect(metric(todayPerformance, "Net sales")).toContainText("NPR 1,700");
-  await page.getByLabel("Analytics branch").selectOption(ids.empty);
-  await expect(metric(todayPerformance, "Net sales")).toContainText("NPR 0");
-  await expect(page.getByRole("heading", { name: "No completed sales for this period." })).toBeVisible();
-  await expect(trend).toHaveCount(0);
-  await page.getByLabel("Analytics branch").selectOption("current");
-  await expect(trend).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await branch.selectOption(ids.annex);
+  await expect(metric(performance, "Net sales")).toContainText("NPR 450");
+  await expect(metric(performance, "Net sales")).toContainText("New");
+  await branch.selectOption(ids.empty);
+  await expect(metric(performance, "Net sales")).toContainText("NPR 0");
+  await expect(performance.getByText("No sales or expenses recorded for this period.")).toBeVisible();
+  await branch.selectOption("");
+  await expect(metric(performance, "Net sales")).toContainText("NPR 3,000");
+  await period.selectOption("custom");
+  await page.getByLabel("From", { exact: true }).fill(today);
+  await page.getByLabel("To", { exact: true }).fill(yesterday);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(performance.getByRole("alert")).toContainText("Start date must be on or before the end date.");
+  await page.getByLabel("From", { exact: true }).fill(yesterday);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(metric(performance, "Net sales")).toContainText("NPR 1,000");
+  await page.getByRole("link", { name: "Sales analytics" }).first().click();
+  await expect(page).toHaveURL(/analytics\/sales/);
+  await page.goto("/dashboard");
+  await expect(period).toHaveValue("custom");
+  await expect(metric(performance, "Net sales")).toContainText("NPR 1,000");
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 920 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect(period).toBeVisible();
+  }
+  await page.setViewportSize({ width: 360, height: 840 });
   await page.screenshot({ path: test.info().outputPath("overview-mobile.png"), fullPage: true });
 });
 
@@ -202,7 +235,7 @@ test("profit sums a cafe-wide expense once, and staff and stock tables show real
   await expect(metric(page.locator("main"), "Recorded expenses")).toContainText("NPR 190");
   await page.getByLabel("Analytics branch").selectOption("all");
   await expect(metric(page.locator("main"), "Recorded expenses")).toContainText("NPR 460");
-  await expect(metric(page.locator("main"), "Estimated operating result")).toContainText("NPR 1,240");
+  await expect(metric(page.locator("main"), "Net income")).toContainText("NPR 1,240");
   await page.getByText("About profit estimates").click();
   await expect(page.getByText("1 sold unit has no cost estimate.")).toBeVisible();
   await page.getByLabel("Analytics branch").selectOption("current");
@@ -232,7 +265,8 @@ test("business insights are deterministic and Starter shows a genuine zero state
   try {
     await login(starter, "/dashboard", "starter");
     await expect(metric(starter.locator("main"), "Net sales")).toContainText("NPR 0");
-    await expect(starter.getByLabel("Analytics branch").getByRole("option", { name: "All branches" })).toHaveCount(0);
+    await expect(starter.getByLabel("Performance branch").getByRole("option", { name: "All Branches" })).toHaveCount(1);
+    await expect(starter.getByLabel("Performance branch").getByRole("option")).toHaveCount(2);
     await starter.goto("/analytics/customers");
     await expect(starter.getByRole("heading", { name: "Customer analytics is locked" })).toBeVisible();
   } finally {

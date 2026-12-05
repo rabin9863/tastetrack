@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { ArrowUpRight, ChartNoAxesCombined } from "lucide-react";
 import { useCallback, useState } from "react";
+import { BusinessPerformance } from "@/components/analytics/BusinessPerformance";
+import { EmailVerification } from "@/components/auth/EmailVerification";
 import { ReportChart } from "@/components/analytics/ReportChart";
 import { ReportControls } from "@/components/analytics/ReportControls";
 import { AnalyticsErrorState, AnalyticsLoading, AnalyticsLocked, MetricGrid, NoAnalyticsBranch, NoSales } from "@/components/analytics/ReportPresentation";
@@ -17,11 +19,10 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { averagePaisa, canReadAnalytics, type AnalyticsReadScope } from "@/services/analytics";
 import { readDailySales, readHourlySales, readSalesTotalsPeriod } from "@/services/analyticsReports";
-import type { SalesTotals } from "@/types/analytics";
+import { nepalDateInput } from "@/utils/nepalDate";
 import { paymentMethods } from "@/types/sales";
 import {
-  dailyTrend, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, paymentKeys,
-  shiftAnalyticsDay, sumSales,
+  dailyTrend, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, paymentKeys, sumSales,
 } from "@/utils/analyticsView";
 
 function SalesChart({ trend, title = "Sales over time" }: { trend: ReturnType<typeof dailyTrend>; title?: string }) {
@@ -80,67 +81,21 @@ function HourlyChart({ cafeId, branchId, day }: AnalyticsReadScope & { day: stri
   return <ReportChart title="Hourly sales" bars description={`Peak hour starts at ${peak.label} · ${formatPaisa(Math.round(peak.value * 100))} net sales`} data={points} />;
 }
 
-function overviewMetrics(today: SalesTotals, prior: SalesTotals | null) {
-  return [
-    { label: "Net sales", value: today.netSalesPaisa, prior: prior?.netSalesPaisa ?? null, unit: "money" as const },
-    { label: "Orders", value: today.orderCount, prior: prior?.orderCount ?? null },
-    { label: "Customer visits", value: today.customerLinkedOrderCount, prior: prior?.customerLinkedOrderCount ?? null, help: "Linked-customer checkouts" },
-    { label: "Bills", value: today.billCount, prior: prior?.billCount ?? null },
-    { label: "Average order value", value: averagePaisa(today.netSalesPaisa, today.orderCount),
-      prior: prior ? averagePaisa(prior.netSalesPaisa, prior.orderCount) : null, unit: "money" as const },
-    { label: "Discounts", value: today.discountPaisa, prior: prior?.discountPaisa ?? null, unit: "money" as const },
-  ];
-}
-
 export function BusinessOverview() {
   const workspace = useCafeWorkspace();
-  const { role } = useAuth();
-  const branch = useAnalyticsBranch();
-  const dates = useAnalyticsDates();
+  const { role, user } = useAuth();
+  const today = nepalDateInput(new Date());
   const allowed = canReadAnalytics("daily", role, workspace?.plan ?? null, workspace?.hasEntitlements ?? false);
-  const { scope } = branch;
-  const { range, today } = dates;
-  const yesterday = shiftAnalyticsDay(today, -1);
-  const read = useCallback(async () => {
-    if (!scope || !allowed) return null;
-    const missing = [yesterday, today].filter((day) => day < range.from || day > range.through);
-    const [rows, extraRows] = await Promise.all([
-      readDailySales(scope, range),
-      missing.length ? readDailySales(scope, { from: missing[0], through: missing[missing.length - 1] }) : [],
-    ]);
-    const combined = [...rows, ...extraRows];
-    const yesterdayRows = combined.filter((row) => row.businessDate === yesterday);
-    return {
-      today: sumSales(combined.filter((row) => row.businessDate === today)),
-      yesterday: yesterdayRows.length ? sumSales(yesterdayRows) : null,
-      trend: dailyTrend(rows, range),
-      hasSales: rows.some(({ orderCount }) => orderCount > 0),
-    };
-  }, [allowed, range, scope, today, yesterday]);
-  const state = useWorkspaceRead(read);
   return <>
     <PageHeader title="Business overview"
       description={workspace ? `${workspace.activeCafe.name} · ${formatAnalyticsDate(today)}` : undefined}
       actions={allowed && <Link href="/analytics/sales" className={buttonStyles({ variant: "outline" })}>Sales analytics <ArrowUpRight size={16} /></Link>} />
     {workspace?.activeCafe.status === "pending" && <p className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">This cafe is pending review by the platform team.</p>}
-    {!allowed ? <AnalyticsLocked /> : !scope ? <NoAnalyticsBranch /> : <>
-      <ReportControls branch={branch} dates={dates} />
-      {state.status === "loading" ? <AnalyticsLoading cards={6} />
-        : state.status === "error" ? <AnalyticsErrorState error={state.error} retry={state.retry} />
-          : state.data && (
-            <>
-              <section aria-label="Today's performance" className="space-y-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="text-lg font-semibold">Today&apos;s performance</h2><p className="text-sm text-slate-600">{branch.label} · Nepal time</p>
-                </div>
-                <MetricGrid metrics={overviewMetrics(state.data.today, state.data.yesterday)} comparison="vs yesterday" />
-              </section>
-              {state.data.hasSales ? <SalesChart title="Sales trend" trend={state.data.trend} /> : <NoSales />}
-              <Link href="/business-insights" className={buttonStyles({ variant: "outline" })}>
-                <ChartNoAxesCombined size={16} /> Business insights <ArrowUpRight size={14} />
-              </Link>
-            </>
-          )}
+    {!allowed ? <AnalyticsLocked /> : workspace && <>
+      <BusinessPerformance key={`${workspace.activeCafe.id}-${user?.uid}`} cafeId={workspace.activeCafe.id} />
+      <Link href="/business-insights" className={buttonStyles({ variant: "outline" })}>
+        <ChartNoAxesCombined size={16} /> Business insights <ArrowUpRight size={14} />
+      </Link>
     </>}
     {workspace && role === "cafe_owner" && <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4">
       <div><h2 className="font-semibold">Current subscription</h2><p className="text-sm text-slate-600">{workspace.plan?.name ?? "No plan assigned"}</p></div>
@@ -148,6 +103,7 @@ export function BusinessOverview() {
         <Link href="/subscription" className="text-sm font-medium text-red-700 underline-offset-4 hover:underline">View subscription</Link>
       </div>
     </section>}
+    <EmailVerification />
   </>;
 }
 
@@ -180,6 +136,10 @@ export function SalesAnalyticsPage() {
               { label: "Average order value", value: averagePaisa(totals.netSalesPaisa, totals.orderCount),
                 prior: prior ? averagePaisa(prior.netSalesPaisa, prior.orderCount) : null, unit: "money" },
               { label: "Discounts", value: totals.discountPaisa, prior: prior?.discountPaisa ?? null, unit: "money" },
+              ...(totals.historicalIncreasePaisa || prior?.historicalIncreasePaisa ? [{
+                label: "Historical upward adjustments", value: totals.historicalIncreasePaisa,
+                prior: prior?.historicalIncreasePaisa ?? null, unit: "money" as const,
+              }] : []),
               { label: "Items sold", value: totals.itemQuantity, prior: prior?.itemQuantity ?? null },
             ]} />
             {totals.orderCount > 0 ? <>

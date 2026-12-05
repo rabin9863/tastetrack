@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { EmailVerification } from "@/components/auth/EmailVerification";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -37,6 +38,7 @@ export default function StaffProfilePage() {
         <Button variant="outline" onClick={() => void logOut()} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</Button>
         {error && <p className="w-full text-sm text-red-800" role="alert">Unable to sign out. Please try again.</p>}
       </section>
+      <EmailVerification />
     </>
   );
 }

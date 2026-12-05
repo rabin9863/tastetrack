@@ -13,7 +13,7 @@ import { useWorkspaceRead } from "@/hooks/useWorkspaceRead";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { canReadAnalytics, listAnalytics } from "@/services/analytics";
-import { readDailySales, readHourlySales, readInventoryRanking, readProfitPeriod } from "@/services/analyticsReports";
+import { readDailySales, readExpenseAnalytics, readHourlySales, readInventoryRanking, readProfitPeriod } from "@/services/analyticsReports";
 import { postSale } from "@/services/sales";
 import type { MenuEngineeringReport, RfmReport } from "@/utils/advancedAnalytics";
 import { costCoverage } from "@/utils/menuCost";
@@ -40,10 +40,11 @@ export function BusinessInsightsReport() {
     const responses = await Promise.allSettled([
       latestDay ? readHourlySales(scope, latestDay) : Promise.resolve([]),
       scope.branchId && productAccess ? listAnalytics("products", scope, null, { pageSize: 1 }).then(({ rows }) => rows) : Promise.resolve([]),
-      profitAccess ? Promise.all([readProfitPeriod(scope, range), previous ? readProfitPeriod(scope, previous) : []]) : Promise.resolve(null),
+      profitAccess ? readProfitPeriod(scope, range) : Promise.resolve([]),
       scope.branchId && inventoryAccess ? readInventoryRanking(scope, null, true, 1).then(({ rows }) => rows) : Promise.resolve([]),
       scope.branchId && menu && user ? postSale<MenuEngineeringReport>(user, "/api/analytics/advanced", { ...scope, ...range, kind: "menu" }) : Promise.resolve(null),
       scope.branchId && rfm && user ? postSale<RfmReport>(user, "/api/analytics/advanced", { ...scope, kind: "rfm" }) : Promise.resolve(null),
+      profitAccess && user && previous ? readExpenseAnalytics(user, scope, range, previous) : Promise.resolve(null),
     ]);
     return { totals, latestDay, responses };
   }, [inventoryAccess, menu, previous, productAccess, profitAccess, range, rfm, scope, user]);
@@ -51,7 +52,7 @@ export function BusinessInsightsReport() {
   const info = state.data;
   const cards: { label: string; headline: string; detail: string; icon: typeof Coffee }[] = [];
   if (info) {
-    const [hours, products, profit, waste, engineering, segmentation] = info.responses;
+    const [hours, products, profit, waste, engineering, segmentation, expenses] = info.responses;
     if (info.totals.netSalesPaisa > 0) {
       const percent = integerLabel.format(100 * info.totals.takeawaySalesPaisa / info.totals.netSalesPaisa);
       cards.push({ label: "Order mix", headline: `Takeaway generated ${percent}% of net sales.`,
@@ -69,17 +70,17 @@ export function BusinessInsightsReport() {
       label: "Product ranking", headline: `${bestProduct.nameSnapshot} leads recorded lifetime unit sales.`,
       detail: `${integerLabel.format(bestProduct.unitsSold)} units · ${branch.label}`, icon: Coffee,
     });
-    if (profit.status === "fulfilled" && profit.value && profit.value[0].length) {
-      const unknown = profit.value[0].reduce((sum, row) => sum + row.unknownCostUnits, 0);
+    if (profit.status === "fulfilled" && profit.value.length) {
+      const unknown = profit.value.reduce((sum, row) => sum + row.unknownCostUnits, 0);
       const coverage = costCoverage(info.totals.itemQuantity, unknown);
       if (coverage != null && coverage < 100) cards.push({
         label: "Cost coverage", headline: `${coverage.toFixed(1)}% of sold units have recorded costs.`,
         detail: `${integerLabel.format(unknown)} units are missing costs · ${formatAnalyticsRange(range)}`, icon: ReceiptText,
       });
     }
-    if (profit.status === "fulfilled" && profit.value && previous) {
-      const [now, before] = profit.value.map((rows) => rows.reduce((sum, row) => sum + row.totalExpensePaisa, 0));
-      if (before > 0 && now !== before) cards.push({
+    if (expenses.status === "fulfilled" && expenses.value && previous) {
+      const { total: now, previous: before } = expenses.value;
+      if (before && now !== before) cards.push({
         label: "Recorded expenses", headline: `Recorded expenses ${now > before ? "increased" : "decreased"} ${comparisonText(now, before).replace(/^[-+]/, "")}.`,
         detail: `${formatPaisa(now)} vs ${formatPaisa(before)} · ${formatAnalyticsRange(previous)} comparison`, icon: ReceiptText,
       });

@@ -1,16 +1,13 @@
 import {
   BadgeDollarSign,
-  BarChart3,
   Building2,
   ClipboardList,
   Coffee,
   CreditCard,
   Grid2X2,
-  FileBarChart,
   FileInput,
   Gauge,
   Home,
-  LineChart,
   Package,
   ReceiptText,
   Settings,
@@ -46,9 +43,6 @@ const cafeAnalyticsItems: NavigationItem[] = [
   { title: "Profit Analytics", href: "/analytics/profit", icon: BadgeDollarSign, permission: "analytics:profit:view" },
   { title: "Inventory Analytics", href: "/analytics/inventory", icon: Package, permission: "analytics:inventory:view" },
   { title: "Staff Analytics", href: "/analytics/staff", icon: ClipboardList, permission: "analytics:staff:view" },
-  { title: "Review Analytics", href: "/analytics/reviews", icon: Star, permission: "analytics:reviews:view" },
-  { title: "Ambience Analytics", href: "/analytics/ambience", icon: Store, permission: "analytics:ambience:view" },
-  { title: "Forecasting", href: "/analytics/forecasting", icon: LineChart, permission: "analytics:forecasting:view" },
 ];
 
 const cafeOperationsItems: NavigationItem[] = [
@@ -67,7 +61,6 @@ const cafeManagementItems: NavigationItem[] = [
   { title: "Staff", href: "/staff", icon: ClipboardList, permission: "staff:manage" },
   { title: "Branches", href: "/branches", icon: Building2, permission: "branches:manage" },
   { title: "Data Import", href: "/data-import", icon: FileInput, permission: "imports:manage" },
-  { title: "Reports", href: "/reports", icon: FileBarChart, permission: "reports:view" },
 ];
 
 const cafeAccountItems: NavigationItem[] = [
@@ -113,7 +106,6 @@ export const navigationByRole: Record<UserRole, NavigationSection[]> = {
         { title: "Dashboard", href: "/customer", icon: Gauge, permission: "customer:dashboard:view" },
         { title: "Orders", href: "/customer/orders", icon: ShoppingBag, permission: "customer:orders:view" },
         { title: "Bills", href: "/customer/bills", icon: ReceiptText, permission: "customer:bills:view" },
-        { title: "Spending", href: "/customer/spending", icon: BarChart3, permission: "customer:spending:view" },
         { title: "Rewards", href: "/customer/rewards", icon: Star, permission: "customer:rewards:view" },
         { title: "Profile", href: "/customer/profile", icon: Users, permission: "customer:profile:view" },
       ],

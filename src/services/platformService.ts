@@ -1,5 +1,5 @@
 import {
-  collection, doc, getCountFromServer, getDocFromServer, getDocsFromServer, limit, orderBy,
+  collection, doc, documentId, getCountFromServer, getDocFromServer, getDocsFromServer, limit, orderBy,
   query, serverTimestamp, startAfter, updateDoc, where,
   type DocumentData, type QueryDocumentSnapshot,
 } from "firebase/firestore";
@@ -27,10 +27,20 @@ export async function readOwner(uid: string) {
   return record.exists() ? { ...record.data(), uid } as UserProfile : null;
 }
 
-export async function readDirectoryPage(mode: DirectoryMode, cursor: Cursor | null) {
+export async function readDirectoryPage(mode: DirectoryMode, cursor: Cursor | null, status = "", search = "") {
+  if (mode === "subscriptions" && search) {
+    if (search === "." || search === ".." || search.includes("/")) return { rows: [], next: null };
+    const subscription = await readSubscription(search);
+    if (!subscription || (status && subscription.status !== status)) return { rows: [], next: null };
+    return { rows: [{ id: subscription.id, subscription, cafe: await readCafe(subscription.cafeId), owner: null }], next: null };
+  }
   const records = await getDocsFromServer(query(
     mode === "cafes" ? cafes : subscriptions,
-    orderBy("createdAt", "desc"), ...(cursor ? [startAfter(cursor)] : []), limit(pageSize + 1),
+    ...(status ? [where("status", "==", status)] : []),
+    ...(mode === "cafes" && search
+      ? [where("name", ">=", search), where("name", "<=", `${search}\uf8ff`), orderBy("name")]
+      : [status ? orderBy(documentId()) : orderBy("createdAt", "desc")]),
+    ...(cursor ? [startAfter(cursor)] : []), limit(pageSize + 1),
   ));
   const page = records.docs.slice(0, pageSize);
   const owners = new Map<string, ReturnType<typeof readOwner>>();

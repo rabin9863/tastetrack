@@ -26,6 +26,9 @@ async function run(review) {
   return pending;
 }
 const imports = (name) => db.collection(name).where("cafeId", "==", ids.cafe).where("source", "==", "import").get();
+function simpleOptions(uploaded, branchId = ids.main) {
+  return { ...uploaded.options, createCustomers: true, saleDefaults: { branchId, orderType: "takeaway", paymentMethod: "cash" } };
+}
 
 before(() => setup());
 after(close);
@@ -284,4 +287,121 @@ test("a conflict discovered after confirmation is reported without blocking the 
   const expenses = (await imports("expenses")).docs;
   assert.equal(expenses.find((record) => record.get("importJobId") === competing.id).get("description"), "=1+1");
   assert.equal(expenses.find((record) => record.get("importJobId") === initial.id).get("description"), "Next expense");
+});
+
+test("four-column historical sales reconcile both adjustment directions, import once, and feed scoped performance", async () => {
+  const source = [
+    "Time,Customer,Items,Total",
+    `${date} 09:10,Unknown (unknown),Americano S x1 (Rs. 165),165`,
+    `${date} 2:20 PM,Maya Import (9801234321),Americano S x2 (Rs. 165) | Surya light x2 (Rs. 30),350`,
+    `${date}T07:20Z,Named Guest,Latte x1 (Rs. 100),120`,
+  ].join("\n");
+  // Use a branch that has no other sales on this date.
+  const first = await job(upload("sales", source, { branchId: "" }));
+  assert.deepEqual(first.options.mapping, { time: 0, customer: 1, items: 2, total: 3 });
+  assert.equal((await action(first, "validate", { options: first.options })).status, 400);
+  assert.equal((await action(first, "validate", { options: simpleOptions(first, ids.outside) })).status, 403);
+  const review = await validate(first, simpleOptions(first, ids.annex));
+  assert.equal(review.status, "ready");
+  assert.equal(review.preview.orders, 3);
+  assert.equal(review.preview.customersToCreate, 1);
+  const [walkIn, named, increase] = review.preview.rows.map(({ sale }) => sale);
+  assert.equal(walkIn.customer, null);
+  assert.equal(walkIn.adjustmentNpr, 0);
+  assert.equal(named.customer, "Maya Import");
+  assert.deepEqual(named.items, [{ name: "Americano S", quantity: 2, unitPriceNpr: 165 }, { name: "Surya light", quantity: 2, unitPriceNpr: 30 }]);
+  assert.equal(named.subtotalNpr, 390);
+  assert.equal(named.reportedTotalNpr, 350);
+  assert.equal(named.adjustmentNpr, 40);
+  assert.equal(named.occurred, new Date(`${date}T14:20:00+05:45`).toISOString());
+  assert.equal(increase.adjustmentNpr, -20);
+  assert.equal(increase.customer, "Named Guest");
+  const stockBefore = (await stock.get()).get("currentQuantityMilli");
+  const ledgerBefore = (await imports("inventoryTransactions")).size;
+  const daily = aggregate("analyticsDaily", ids.annex, date);
+  const priorSales = (await daily.get()).get("netSalesPaisa") ?? 0;
+  const firstDuplicate = await job(upload("sales", source.replaceAll("\n", "\r\n"), { fileName: "renamed.csv" }));
+  const concurrent = await validate(firstDuplicate, simpleOptions(firstDuplicate, ids.annex));
+  const completed = await Promise.all([run(review), run(concurrent)]);
+  assert.equal(completed.reduce((sum, result) => sum + result.importedRows, 0), 3);
+  assert.equal(completed.reduce((sum, result) => sum + result.skippedRows, 0), 3);
+  const third = await job(upload("sales", source));
+  const repeat = await validate(third, simpleOptions(third, ids.main));
+  assert.equal(repeat.preview.duplicates, 3);
+  assert.equal((await run(repeat)).skippedRows, 3);
+  const afterImport = (await imports("bills")).docs.filter((bill) => bill.get("historicalAdjustmentNpr") !== undefined);
+  assert.equal(afterImport.length, 3);
+  assert.equal((await imports("orders")).docs.filter((order) => order.get("historicalAdjustmentNpr") !== undefined).length, 3);
+  const [discounted] = afterImport.filter((bill) => bill.get("discountNpr") === 40);
+  assert.equal(discounted.get("totalNpr"), 350);
+  assert.equal(discounted.get("items")[0].unitPriceNpr, 165);
+  assert.equal(discounted.get("items").reduce((sum, item) => sum + Math.round(item.lineTotalNpr * 100), 0), 35000);
+  assert.equal(afterImport.find((bill) => bill.get("totalNpr") === 120).get("customerId"), null);
+  const customer = await db.doc(`customers/${discounted.get("customerId")}`).get();
+  assert.equal(customer.get("totalOrders"), 1);
+  assert.equal((await aggregate("analyticsCustomers", ids.annex, customer.id).get()).get("totalSpentPaisa"), 35000);
+  assert.equal((await daily.get()).get("netSalesPaisa"), priorSales + 63500);
+  assert.equal((await stock.get()).get("currentQuantityMilli"), stockBefore);
+  assert.equal((await imports("inventoryTransactions")).size, ledgerBefore);
+
+  const expenseDate = new Date(`${date}T00:00:00+05:45`);
+  const expenses = db.collection("expenses");
+  const sharedBefore = (await expenses.where("cafeId", "==", ids.cafe).where("branchId", "==", null).get()).docs
+    .filter((record) => record.get("expenseDate").toMillis() >= expenseDate.getTime()
+      && record.get("expenseDate").toMillis() < expenseDate.getTime() + 86_400_000)
+    .reduce((sum, record) => sum + Math.round(record.get("amountNpr") * 100), 0);
+  await Promise.all([[null, 123], [ids.annex, 17], [ids.main, 5], [ids.outside, 9000]].map(([branchId, amountNpr]) =>
+    expenses.add({ cafeId: branchId === ids.outside ? ids.outside : ids.cafe, branchId, amountNpr, expenseDate })));
+  const destination = "/api/analytics/performance";
+  const body = { cafeId: ids.cafe, preset: "custom", from: date, through: date };
+  const annex = await ok(request(destination, { body: { ...body, branchId: ids.annex } }));
+  const all = await ok(request(destination, { body }));
+  assert.equal(annex.totals.netSalesPaisa, priorSales + 63500);
+  assert.equal(annex.totals.expensesPaisa, 1700);
+  assert.equal(annex.totals.netIncomePaisa, annex.totals.netSalesPaisa - 1700);
+  assert.equal(annex.totals.grossProfitPaisa, null);
+  assert.equal(annex.granularity, "hourly");
+  assert.equal(annex.trend.find(({ key }) => key.endsWith("T14")).netSalesPaisa, 35000);
+  assert.equal(annex.trend.find(({ key }) => key.endsWith("Tdate")).expensesPaisa, 1700);
+  assert.equal(annex.topCustomer.name, "Maya Import");
+  assert.equal(annex.bestProduct.name, "Americano S");
+  const main = await ok(request(destination, { body: { ...body, branchId: ids.main } }));
+  assert.equal(all.totals.expensesPaisa, main.totals.expensesPaisa + annex.totals.expensesPaisa + sharedBefore + 12300);
+  assert.equal((await request(destination, { body, who: "outsider" })).status, 403);
+  assert.equal((await request(destination, { body: { ...body, branchId: ids.outside } })).status, 403);
+  assert.equal((await request(destination, { body, who: "staff" })).status, 403);
+  assert.equal((await request(destination, { body: { ...body, branchId: ids.main }, who: "staff" })).status, 403);
+});
+
+test("four-column imports report malformed items and dates and enforce import access", async () => {
+  const source = `Time,Customer,Items,Total\n2026-02-30 10:00,,Latte x1 (Rs. 100),100\n${date} 09:00,,Latte from menu,120`;
+  const uploaded = await job(upload("sales", source));
+  const ready = await validate(uploaded, simpleOptions(uploaded));
+  assert.equal(ready.status, "failed");
+  assert.equal(ready.invalidRows, 2);
+  assert.match(ready.preview.issues[0].message, /valid date/);
+  assert.match(ready.preview.issues[1].message, /Malformed item/);
+  assert.equal((await upload("sales", source, { who: "staff" })).status, 403);
+  assert.equal((await upload("sales", source, { who: "outsider" })).status, 403);
+  assert.equal((await action(ready, "confirm", { confirmed: true, revision: ready.revision })).status, 409);
+  const origin = process.env.TABLE_TEST_ORIGIN ?? "http://127.0.0.1:3012";
+  const response = await fetch(`${origin}/api/imports?action=upload`, { method: "POST", body: source });
+  assert.equal(response.status, 401);
+});
+
+test("four-column review pages expose all parsed rows even when another row is invalid", async () => {
+  const source = ["Time,Customer,Items,Total",
+    ...Array.from({ length: 14 }, (_, index) => `${date} 10:00,,Item ${index + 1} x1 (NPR 25),25`),
+    `${date} 10:00,,Unparseable,10`,
+  ].join("\n");
+  const uploaded = await job(upload("sales", source));
+  const review = await validate(uploaded, simpleOptions(uploaded));
+  assert.equal(review.status, "failed");
+  assert.equal(review.preview.normalizedCount, 14);
+  assert.equal(review.preview.rows.length, 12);
+  const url = `/api/imports?cafeId=${ids.cafe}&jobId=${review.id}&preview=1`;
+  const page = await ok(request(url));
+  assert.deepEqual(page.rows.map(({ sale }) => sale.items[0].name), ["Item 13", "Item 14"]);
+  assert.equal((await request(url, { who: "outsider" })).status, 403);
+  assert.equal((await request(url.replace("preview=1", "preview=2"))).status, 404);
 });
