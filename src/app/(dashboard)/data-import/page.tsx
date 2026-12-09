@@ -92,7 +92,7 @@ function ImportWorkspace({ cafeId, user, branches }: { cafeId: string; user: Use
   function validate(options: ReviewOptions) {
     if (!job) return;
     void run("Validating rows and preparing records…", async (signal) => {
-      const data = await action(job.id, { action: "validate", options }, signal);
+      const data = await action(job.id, { action: "validate", options, revision: job.revision }, signal);
       if (!signal.aborted) setJob(data.job);
     });
   }

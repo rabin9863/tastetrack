@@ -14,10 +14,10 @@ import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import type { CoreCursor } from "@/services/coreFirestore";
 import { formatSalesDate, listSales, salesReadError, type SalesFilters } from "@/services/sales";
 import type { Branch } from "@/types";
-import { orderStatuses, orderTypes, paymentMethods, type Bill, type Order, type OrderStatus, type PaymentMethod } from "@/types/sales";
+import { historicalOrderTypes, historicalPaymentMethods, orderStatuses, type Bill, type HistoricalPaymentMethod, type Order, type OrderStatus } from "@/types/sales";
 import { formatSaleNpr } from "@/utils/saleMath";
 
-const paymentOptions = [{ value: "", label: "All methods" }, ...Object.entries(paymentMethods).map(([value, label]) => ({ value, label }))];
+const paymentOptions = [{ value: "", label: "All methods" }, ...Object.entries(historicalPaymentMethods).map(([value, label]) => ({ value, label }))];
 const statusOptions = [{ value: "", label: "All statuses" }, ...Object.entries(orderStatuses).map(([value, label]) => ({ value, label }))];
 const recordLink = "text-red-800 underline-offset-4 hover:underline";
 
@@ -29,11 +29,11 @@ const orderColumns = [
   { label: "Order #", cell: (order: Order) => <Link className={recordLink} href={`/orders/${order.id}`}>{order.orderNumber}</Link> },
   { label: "Date / time", cell: (order: Order) => formatSalesDate(order.createdAt) },
   { label: "Customer", cell: (order: Order) => order.customerName ?? "Walk-in" },
-  { label: "Order type", cell: (order: Order) => orderTypes[order.orderType] },
+  { label: "Order type", cell: (order: Order) => historicalOrderTypes[order.orderType] },
   { label: "Table", cell: (order: Order) => order.tableName ?? "—" },
   { label: "Items", cell: (order: Order) => order.itemQuantity },
   { label: "Total", cell: (order: Order) => formatSaleNpr(order.totalNpr) },
-  { label: "Payment", cell: (order: Order) => order.paymentMethod ? paymentMethods[order.paymentMethod] : "—" },
+  { label: "Payment", cell: (order: Order) => order.paymentMethod ? historicalPaymentMethods[order.paymentMethod] : "—" },
   { label: "Status", cell: (order: Order) => <OrderStatusBadge status={order.status} /> },
   { label: "Staff", cell: (order: Order) => order.staffName },
 ];
@@ -44,7 +44,8 @@ const billColumns = [
   { label: "Customer", cell: (bill: Bill) => bill.customerName ?? "Walk-in" },
   { label: "Order #", cell: (bill: Bill) => <Link className={recordLink} href={`/orders/${bill.orderId}`}>{bill.orderNumber}</Link> },
   { label: "Total", cell: (bill: Bill) => formatSaleNpr(bill.totalNpr) },
-  { label: "Payment method", cell: (bill: Bill) => paymentMethods[bill.paymentMethod] },
+  { label: "Payment method", cell: (bill: Bill) => historicalPaymentMethods[bill.paymentMethod] },
+  { label: "Order type", cell: (bill: Bill) => historicalOrderTypes[bill.orderType] },
   { label: "Issued by", cell: (bill: Bill) => bill.staffName },
 ];
 
@@ -74,7 +75,7 @@ function HistoryList<T extends Order | Bill>({
         {kind === "orders" && <SelectField label="Status" value={filters.status} options={statusOptions}
           onChange={(event) => setFilters({ ...filters, status: event.target.value as OrderStatus | "" })} />}
         <SelectField label="Payment method" value={filters.paymentMethod} options={paymentOptions}
-          onChange={(event) => setFilters({ ...filters, paymentMethod: event.target.value as PaymentMethod | "" })} />
+          onChange={(event) => setFilters({ ...filters, paymentMethod: event.target.value as HistoricalPaymentMethod | "" })} />
       </div>
       {history.status === "error"
         ? <ApplicationState kind="error" title={`Unable to load ${kind}`} description={salesReadError(history.error, "Refresh the list and try again.")}

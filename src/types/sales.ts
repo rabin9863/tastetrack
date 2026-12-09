@@ -8,12 +8,17 @@ export const paymentMethods = {
 } as const;
 
 export const orderTypes = { dine_in: "Dine In", takeaway: "Takeaway" } as const;
+export const unknownSaleClassification = "Unknown / Not recorded";
+export const historicalPaymentMethods = { ...paymentMethods, unknown: unknownSaleClassification } as const;
+export const historicalOrderTypes = { ...orderTypes, unknown: unknownSaleClassification } as const;
 export const orderStatuses = {
   open: "Open", draft: "Draft", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled",
 } as const;
 
 export type PaymentMethod = keyof typeof paymentMethods;
 export type OrderType = keyof typeof orderTypes;
+export type HistoricalPaymentMethod = keyof typeof historicalPaymentMethods;
+export type HistoricalOrderType = keyof typeof historicalOrderTypes;
 export type OrderStatus = keyof typeof orderStatuses;
 export type PaymentStatus = "unpaid" | "paid" | "cancelled";
 export type DiscountType = "fixed" | "percentage";
@@ -56,7 +61,7 @@ interface SaleFields {
   staffProfileId: string | null;
   staffName: string;
   orderNumber: string;
-  orderType: OrderType;
+  orderType: HistoricalOrderType;
   tableId?: string | null;
   tableName?: string | null;
   items: OrderItemSnapshot[];
@@ -75,7 +80,7 @@ export interface Order extends SaleFields {
   billId?: string | null;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
-  paymentMethod: PaymentMethod | null;
+  paymentMethod: HistoricalPaymentMethod | null;
   discountType: DiscountType | null;
   discountValue: number | null;
   notes: string | null;
@@ -89,7 +94,7 @@ export interface Order extends SaleFields {
 export interface Bill extends SaleFields {
   orderId: string;
   billNumber: string;
-  paymentMethod: PaymentMethod;
+  paymentMethod: HistoricalPaymentMethod;
   paymentStatus: "paid";
   issuedByUserId: string;
   issuedAt: FirestoreDate;

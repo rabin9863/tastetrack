@@ -8,7 +8,7 @@ Use UTF-8 comma-separated CSV with a header row. The parser supports a UTF-8 BOM
 
 | Type | Required inputs | Optional inputs and defaults |
 | --- | --- | --- |
-| Sales | Date, product, whole quantity, NPR unit price, order type, payment method, branch scope | Time, order and bill IDs, SKU, category, discount, reported total, unit cost, customer name and phone, table, staff |
+| Sales | Date, product, whole quantity, NPR unit price, branch scope | Time, order and bill IDs, SKU, category, discount, reported total, unit cost, customer name and phone, table, staff, order type, payment method |
 | Customers | Name | Nepal mobile, email, external contact ID. Legacy spending and visit columns are ignored |
 | Expenses | Date, description, category, NPR amount | Payment, external ID, branch. Blank branch can be cafe-wide. Unknown categories map to Other with a warning |
 | Inventory movements | Date, item name or SKU, movement type, quantity, branch scope | Unit, unit cost, reason, external ID. Omitted unit inherits the current item unit with a warning |
@@ -19,7 +19,9 @@ The mapping supports year-first dates with slashes or hyphens and numeric day-fi
 
 Money accepts nonnegative NPR amounts with up to two decimal places and optional comma grouping in a quoted CSV cell. The server converts prices and amounts to integer paisa, computes totals, checks reported values, and uses the reviewed discount scope. A whole-order discount is a fixed amount, allocated proportionally with cumulative rounding. Per-line discounts use the supplied amount on each line. Mixed tender, percentage source discounts, taxes, tips, and net refunds require preprocessing into the supported historical sale fields. Inventory quantities use thousandths of the item unit. Purchases, usage, and waste take positive magnitudes. Adjustments take a signed delta in the same unit as the item. Explicit incompatible units fail validation.
 
-The preview shows normalized dates, amounts, payment methods and contact links, and estimates the records and analytics dates affected. Validation issues include row numbers, severity, reason, and abbreviated source context with customer contact columns excluded. Review every issue in the paginated report. A critical issue blocks the entire import. Correct source data in the CSV and upload it again, or correct mapping and validate the same upload again.
+The order-per-row sales format uses `Time, Customer, Items, Total` and accepts optional `Payment Method` and `Order Type` columns. Select the import branch. Item entries use the format `Latte x2 (NPR 125)`, with multiple entries separated by `|`. For both sales formats, the file defaults start at **Unknown / Not recorded** and apply when an order has no source value. An explicitly unrecorded value stays unknown. Unsupported values produce a review warning and can be corrected with a verified override. For grouped sales, a supported value on one line can classify the order when other lines are blank or unrecorded. Conflicting supported values for the same order require correcting the CSV.
+
+The paginated preview shows each sale's classifications, date, amounts, and contact information, along with the records and analytics dates affected. Override one order or select multiple orders and apply a bulk override. Revalidate to save the reviewed values. The import uses the override first, then the source value, then the file default. Validation issues include row numbers, severity, reason, and abbreviated source context with customer contact columns excluded. A critical issue blocks the entire import. Correct source data in the CSV and upload it again, or correct mapping and validate the same upload again.
 
 ## Confirm and process
 
@@ -33,7 +35,9 @@ Customer links use normalized Nepal mobile numbers. Existing contact records ret
 
 Every saved source record carries `source: "import"`, `importJobId`, `sourceRowNumber`, `sourceExternalId` when available, `importedByUserId`, and `importedAt`. A grouped sale references its first physical source row and retains the list of contributing rows. The transaction that writes a record also writes its private processed markers, updates analytics, and advances the job cursor. Event identity uses the cafe, type, branch, business date, and the external identifier. Sales with both order and bill IDs claim both scoped identities. For records without external IDs, identity uses the decoded file digest and source row number. Uploading the same file under another filename remains safe. Changed, reordered, or overlapping files without stable IDs can create duplicates. A changed record claiming an existing external identity is reported as a conflict. Stable identifiers are especially important for correcting partial imports.
 
-Historical sales run the live checkout aggregation functions. Expenses run the live expense delta function and future expense edits or deletes account for the stored contribution. Inventory writes an immutable `analyticsOnly` ledger entry and updates the existing lifetime movement aggregate. Inventory import leaves current stock balances and last stock transaction pointers intact.
+For order-per-row sales exports, the original four columns and row position determine identity. Adding classification columns or changing review overrides on an already-imported export leaves the stored sales and rollups intact.
+
+Historical sales run the checkout aggregation functions. Unknown payment methods and order types have separate buckets. They contribute to paid sales, paid order counts, and average order value. The cash and other known-payment buckets contain only sales recorded under those methods. Expenses run the live expense delta function and future expense edits or deletes account for the stored contribution. Inventory writes an immutable `analyticsOnly` ledger entry and updates the existing lifetime movement aggregate. Inventory import leaves current stock balances and last stock transaction pointers intact.
 
 ## Delivery and future work
 

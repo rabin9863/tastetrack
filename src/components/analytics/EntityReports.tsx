@@ -20,6 +20,7 @@ import type { CoreCursor } from "@/services/coreFirestore";
 import { postSale } from "@/services/sales";
 import type { CanonicalCustomerActivity, CustomerAnalyticsSummary, ProductAnalytics } from "@/types/analytics";
 import { formatPaisa, integerLabel, sumSales } from "@/utils/analyticsView";
+import { unknownSaleClassification } from "@/types/sales";
 
 const integer = (value: number) => integerLabel.format(value);
 const recentDate = (value: Parameters<typeof formatDate>[0]) => formatDate(value);
@@ -55,6 +56,7 @@ const staffColumns = [
   { label: "Discounts", cell: (row: StaffRank) => formatPaisa(row.discountPaisa) },
   { label: "Dine-in", cell: (row: StaffRank) => integer(row.dineInOrders) },
   { label: "Takeaway", cell: (row: StaffRank) => integer(row.takeawayOrders) },
+  { label: unknownSaleClassification, cell: (row: StaffRank) => integer(row.unknownOrderTypeOrders ?? 0) },
 ];
 
 type InventoryRank = Awaited<ReturnType<typeof readInventoryRanking>>["rows"][number];

@@ -1,6 +1,6 @@
 import type { FirestoreDate } from "@/types";
 import type { ExpenseCategory } from "@/types/coreDomain";
-import type { PaymentMethod } from "@/types/sales";
+import type { HistoricalPaymentMethod } from "@/types/sales";
 
 export interface AnalyticsScope {
   cafeId: string;
@@ -27,9 +27,11 @@ export interface SalesTotals {
   takeawayOrderCount: number;
   dineInSalesPaisa: number;
   takeawaySalesPaisa: number;
+  unknownOrderTypeCount: number;
+  unknownOrderTypeSalesPaisa: number;
   customerLinkedOrderCount: number;
   walkInOrderCount: number;
-  payments: Partial<Record<PaymentMethod, { salesPaisa: number; orderCount: number }>>;
+  payments: Partial<Record<HistoricalPaymentMethod, { salesPaisa: number; orderCount: number }>>;
 }
 
 export interface DailyAnalytics extends Aggregate, SalesTotals {
@@ -77,6 +79,7 @@ export interface CustomerAnalytics extends Aggregate {
   totalDiscountReceivedPaisa: number;
   dineInOrders: number;
   takeawayOrders: number;
+  unknownOrderTypeOrders?: number;
   firstVisitAt: FirestoreDate;
   lastVisitAt: FirestoreDate;
 }
@@ -90,6 +93,7 @@ export interface StaffAnalytics extends Aggregate {
   discountPaisa: number;
   dineInOrders: number;
   takeawayOrders: number;
+  unknownOrderTypeOrders?: number;
   firstSaleAt: FirestoreDate;
   lastSaleAt: FirestoreDate;
 }

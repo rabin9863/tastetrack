@@ -178,22 +178,25 @@ async function loadReferences(db: Firestore, cafeId: string, job: StoredJob, row
     references(STAFF_PROFILES_COLLECTION, importType === "sales" && !simple, "displayName"),
     references(INVENTORY_ITEMS_COLLECTION, importType === "inventory"), customerCounts(),
   ]);
-  const selected = options.saleDefaults?.branchId ?? job.branchId;
+  const selected = options.saleDefaults?.branchId || job.branchId;
   if (selected && !branch.some(({ id }) => id === selected)) throw new SalesRequestError("The selected branch is no longer available.", 403);
   return { branch, product, staff, inventory, customers };
 }
 
-async function validate(db: Firestore, uid: string, cafeId: string, job: DocumentReference, requested: unknown) {
+async function validate(db: Firestore, uid: string, cafeId: string, job: DocumentReference, requested: unknown, expectedRevision: unknown) {
   const revision = randomUUID();
   const { stored, options } = await db.runTransaction(async (transaction) => {
     await authorizeImport(transaction, db, uid, cafeId);
     const stored = jobState(await transaction.get(job), cafeId);
     if (stored.status === "importing" || finished(stored.status)) throw new SalesRequestError("This import was already confirmed.", 409);
+    if (expectedRevision !== undefined && expectedRevision !== stored.revision) {
+      throw new SalesRequestError("The import review has changed. Reopen the job and review the latest version.", 409);
+    }
     if (stored.status === "validating" && Date.now() - (stored.validationStartedAt?.toMillis() ?? 0) < fiveMinutes) {
       throw new SalesRequestError("Validation is already running for this job.", 409);
     }
-    const options = reviewOptions(stored.importType, stored.headers, requested);
-    if (options.saleDefaults) await getBranch(transaction, db, cafeId, options.saleDefaults.branchId);
+    const options = reviewOptions(stored.importType, stored.headers, requested, stored.totalRows);
+    if (options.saleDefaults?.branchId) await getBranch(transaction, db, cafeId, options.saleDefaults.branchId);
     transaction.update(job, { status: "validating", revision, options, preview: null, errors: [], validRows: 0, invalidRows: 0,
       validationStartedAt: Timestamp.now(), updatedAt: FieldValue.serverTimestamp() });
     return { stored, options };
@@ -210,6 +213,8 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
     const issues = result.issues;
     let invalidRows = result.invalidRows;
     const seen = new Set<string>();
+    const salePreviews = new Map(result.previewRows.flatMap(({ sale }) =>
+      sale?.classification ? [[sale.classification.key, sale.classification] as const] : []));
     const toCheck = result.records.map((record) => ({ record, markers: sourceMarkers(db, cafeId, record) }));
     for (const entries of blocks(toCheck, 150)) {
       const markerRefs = [...new Map(entries.flatMap(({ markers }) => markers).map((ref) => [ref.id, ref])).values()];
@@ -224,7 +229,12 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
             source: reportContext(record) });
         } else if (matched.length) {
           result.preview.duplicates += record.rowCount;
-          if (record.kind === "sales") { result.preview.orders--; result.preview.bills--; }
+          if (record.kind === "sales") {
+            result.preview.orders--;
+            result.preview.bills--;
+            const classification = salePreviews.get(record.key);
+            if (classification) classification.alreadyImported = true;
+          }
           issues.push({ row: record.row, status: "warning", message: "Already imported; this record will be skipped.", source: reportContext(record) });
         }
         for (const marker of markers) seen.add(marker.id);
@@ -236,7 +246,7 @@ async function validate(db: Firestore, uid: string, cafeId: string, job: Documen
     const review = stage(job, revision);
     const parts = invalidRows ? [] : segments(result.records);
     const report = blocks(issues, issuePageSize);
-    const previews = simple ? blocks(result.previewRows.slice(importPreviewPageSize), importPreviewPageSize) : [];
+    const previews = stored.importType === "sales" ? blocks(result.previewRows.slice(importPreviewPageSize), importPreviewPageSize) : [];
     await db.runTransaction(async (transaction) => {
       await authorizeImport(transaction, db, uid, cafeId);
       const current = jobState(await transaction.get(job), cafeId);
@@ -360,7 +370,7 @@ export async function importAction(db: Firestore, uid: string, body: unknown) {
   const cafeId = salesId(request?.cafeId);
   const job = jobs(db).doc(salesId(request?.jobId));
   switch (request?.action) {
-    case "validate": return validate(db, uid, cafeId, job, request.options);
+    case "validate": return validate(db, uid, cafeId, job, request.options, request.revision);
     case "confirm": return confirm(db, uid, cafeId, job, request);
     case "process": return processChunk(db, uid, cafeId, job);
     default: throw new SalesRequestError("Choose a valid import action.");
@@ -376,6 +386,10 @@ export async function readImports(db: Firestore, uid: string, request: Request) 
     const stored = await readJob(db, uid, cafeId, ref);
     const previewPage = query.get("preview");
     if (previewPage !== null && stored.revision && stored.preview) {
+      const requestedRevision = query.get("revision");
+      if (requestedRevision !== null && requestedRevision !== stored.revision) {
+        throw new SalesRequestError("The import review has changed. Reopen the job and review the latest version.", 409);
+      }
       const index = Number(previewPage);
       if (!Number.isInteger(index) || index < 0 || index >= Math.ceil((stored.preview.normalizedCount ?? 0) / importPreviewPageSize)) {
         throw new SalesRequestError("The preview page is unavailable.", 404);

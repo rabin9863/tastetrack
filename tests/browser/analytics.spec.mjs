@@ -199,7 +199,7 @@ test("sales filters, payments, order modes, custom dates, and hourly totals use 
   await expect(payments.getByText("NPR 800", { exact: true })).toBeVisible();
   await expect(payments.getByText("QR / Bank", { exact: true })).toBeVisible();
   await expect(payments.getByText("NPR 450", { exact: true })).toBeVisible();
-  const split = page.getByRole("region", { name: "Dine-in vs takeaway" });
+  const split = page.getByRole("region", { name: "Order types" });
   await expect(split.getByText("NPR 750", { exact: true })).toBeVisible();
   await expect(split.getByText("Takeaway", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Hourly sales", exact: true })).toContainText("Peak hour starts at 2 PM");

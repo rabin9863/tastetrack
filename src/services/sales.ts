@@ -4,7 +4,7 @@ import { BILLS_COLLECTION, ORDERS_COLLECTION } from "@/constants/firestore";
 import { db } from "@/lib/firebase/config";
 import { listCoreRecords, type CoreCursor } from "@/services/coreFirestore";
 import { toDate } from "@/services/cafeService";
-import type { Bill, CheckoutInput, CheckoutResult, Order, OrderStatus, PaymentMethod } from "@/types/sales";
+import type { Bill, CheckoutInput, CheckoutResult, HistoricalPaymentMethod, Order, OrderStatus } from "@/types/sales";
 import type { FirestoreDate } from "@/types";
 import { CoreValidationError } from "@/utils/coreValidation";
 import { nepalStartOfDay } from "@/utils/nepalDate";
@@ -12,7 +12,7 @@ import { nepalStartOfDay } from "@/utils/nepalDate";
 export interface SalesFilters {
   branchId: string;
   day: string;
-  paymentMethod: PaymentMethod | "";
+  paymentMethod: HistoricalPaymentMethod | "";
   status: OrderStatus | "";
 }
 

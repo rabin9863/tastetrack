@@ -1,4 +1,4 @@
-import type { OrderType, PaymentMethod } from "@/types/sales";
+import type { HistoricalOrderType, HistoricalPaymentMethod } from "@/types/sales";
 
 export const importTypes = {
   sales: "Historical sales", customers: "Customers", expenses: "Expenses", inventory: "Inventory movements",
@@ -29,8 +29,8 @@ export const importFields: Record<ImportType, ImportField[]> = {
     field("total", "Reported total (NPR)", "total|net_total|amount|line_total|total_npr"),
     field("cost", "Estimated unit cost (NPR)", "estimated_cost|estimated_unit_cost|unit_cost|cost"),
     field("customer", "Customer name", "customer_name|customer|guest"), phone,
-    field("orderType", "Order type", "order_type|fulfillment|service_type", true),
-    field("table", "Table name", "table_name|table"), { ...payment, required: true },
+    field("orderType", "Order type", "order_type|fulfillment|service_type"),
+    field("table", "Table name", "table_name|table"), payment,
     field("staff", "Staff name", "staff_name|staff|cashier|server"),
   ],
   customers: [
@@ -53,14 +53,20 @@ export const importFields: Record<ImportType, ImportField[]> = {
 };
 
 export const importDateFormats = ["auto", "YYYY-MM-DD", "YYYY/MM/DD", "DD/MM/YYYY", "MM/DD/YYYY"] as const;
-export function simpleSalesColumns(type: ImportType, headers: string[]) {
-  if (type !== "sales" || headers.length !== 4) return null;
-  const names = headers.map((name) => name.trim().toLowerCase());
-  const fields = ["time", "customer", "items", "total"] as const;
-  if (!fields.every((name) => names.includes(name))) return null;
-  return { time: names.indexOf("time"), customer: names.indexOf("customer"), items: names.indexOf("items"), total: names.indexOf("total") };
+export function simpleSalesColumns(type: ImportType, headers: string[]): Record<string, number> | null {
+  if (type !== "sales") return null;
+  const names = headers.map((name) => name.trim().toLowerCase().replace(/[\s_-]+/g, " "));
+  const required = ["time", "customer", "items", "total"];
+  if (!required.every((name) => names.includes(name)) || new Set(names).size !== names.length
+    || names.some((name) => !required.includes(name) && name !== "payment method" && name !== "order type")) return null;
+  const mapping = Object.fromEntries(required.map((name) => [name, names.indexOf(name)]));
+  if (names.includes("payment method")) mapping.payment = names.indexOf("payment method");
+  if (names.includes("order type")) mapping.orderType = names.indexOf("order type");
+  return mapping;
 }
 
+export type SaleClassification = { orderType: HistoricalOrderType; paymentMethod: HistoricalPaymentMethod };
+export type SaleOverrides = Record<string, Partial<SaleClassification>>;
 export type ImportStatus = "uploaded" | "validating" | "ready" | "importing" | "completed" | "completed_with_errors" | "failed";
 export type ReviewOptions = {
   mapping: Record<string, number>;
@@ -69,7 +75,8 @@ export type ReviewOptions = {
   totalMode: "order" | "line";
   createCustomers: boolean;
   aliases: { branch: string; product: string; staff: string };
-  saleDefaults?: { branchId: string; orderType: OrderType | ""; paymentMethod: PaymentMethod | "" };
+  saleDefaults?: { branchId: string; orderType?: HistoricalOrderType | ""; paymentMethod?: HistoricalPaymentMethod | "" };
+  saleOverrides?: SaleOverrides;
 };
 export const importIssuePageSize = 20;
 export const importPreviewPageSize = 12;
@@ -78,6 +85,8 @@ export type ImportPreview = {
   rows: { row: number; date: string; branch: string; record: string; details: string; sale?: {
     occurred: string; customer: string | null; subtotalNpr: number; reportedTotalNpr: number; adjustmentNpr: number;
     items: { name: string; quantity: number; unitPriceNpr: number }[];
+    phone?: string | null;
+    classification?: { key: string; values: SaleClassification; fromSourceOrDefaults: SaleClassification; alreadyImported?: boolean };
   } }[];
   normalizedCount?: number;
   issues: ImportIssue[];

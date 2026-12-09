@@ -16,13 +16,17 @@ import {
   type ImportPreview,
   type ImportType,
   type ReviewOptions,
+  type SaleClassification,
+  type SaleOverrides,
 } from "@/types/imports";
 import type {
+  HistoricalOrderType,
+  HistoricalPaymentMethod,
   OrderItemSnapshot,
   OrderType,
   PaymentMethod,
 } from "@/types/sales";
-import { orderTypes, paymentMethods } from "@/types/sales";
+import { historicalOrderTypes, historicalPaymentMethods } from "@/types/sales";
 import { SalesRequestError } from "@/services/server/salesAccess";
 import { nepalBusinessPeriod, nepalStartOfDay } from "@/utils/nepalDate";
 import { normalizeNepalPhoneNumber } from "@/utils/phone";
@@ -72,10 +76,10 @@ type Sale = Occurred & {
   })[];
   externalOrderNumber: string | null;
   externalBillNumber: string | null;
-  originalPaymentMethod: string;
-  paymentMethod: PaymentMethod;
+  originalPaymentMethod: string | null;
+  paymentMethod: HistoricalPaymentMethod;
   contact: Contact;
-  orderType: OrderType;
+  orderType: HistoricalOrderType;
   tableName: string | null;
   staffName: string;
   staffProfileId: string | null;
@@ -120,7 +124,7 @@ export function defaultOptions(
   if (simple) return {
     ...defaultOptions(type, []),
     mapping: simple,
-    saleDefaults: { branchId, orderType: "", paymentMethod: "" },
+    saleDefaults: { branchId, orderType: "unknown", paymentMethod: "unknown" },
   };
   const mapping: ReviewOptions["mapping"] = {};
   const used = new Set<number>();
@@ -144,6 +148,20 @@ export function defaultOptions(
     totalMode: "order",
     createCustomers: false,
     aliases: { branch: "", product: "", staff: "" },
+    ...(type === "sales" ? { saleDefaults: { branchId: "", orderType: "unknown", paymentMethod: "unknown" } } : {}),
+  };
+}
+
+function classification(input: unknown): Partial<SaleClassification> {
+  requireValue(input && typeof input === "object" && !Array.isArray(input), "Enter valid sale classifications.");
+  const { orderType, paymentMethod } = input as Partial<SaleClassification>;
+  requireValue(orderType === undefined || (typeof orderType === "string" && Object.hasOwn(historicalOrderTypes, orderType)),
+    "Choose a supported order type.");
+  requireValue(paymentMethod === undefined || (typeof paymentMethod === "string" && Object.hasOwn(historicalPaymentMethods, paymentMethod)),
+    "Choose a supported payment method.");
+  return {
+    ...(orderType === undefined ? {} : { orderType }),
+    ...(paymentMethod === undefined ? {} : { paymentMethod }),
   };
 }
 
@@ -151,6 +169,7 @@ export function reviewOptions(
   type: ImportType,
   headers: string[],
   input: unknown,
+  totalRows: number,
 ): ReviewOptions {
   const data = input as Partial<ReviewOptions> | null;
   const simple = simpleSalesColumns(type, headers);
@@ -192,13 +211,30 @@ export function reviewOptions(
   options.discountMode = data.discountMode === "line" ? "line" : "order";
   options.totalMode = data.totalMode === "line" ? "line" : "order";
   options.createCustomers = data.createCustomers === true;
-  if (simple) {
+  if (type === "sales") {
     const defaults = data.saleDefaults;
-    requireValue(defaults && typeof defaults.branchId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(defaults.branchId),
-      "Choose a default branch.");
-    requireValue(typeof defaults.orderType === "string" && Object.hasOwn(orderTypes, defaults.orderType), "Choose a default order type.");
-    requireValue(typeof defaults.paymentMethod === "string" && Object.hasOwn(paymentMethods, defaults.paymentMethod), "Choose a default payment method.");
-    options.saleDefaults = { branchId: defaults.branchId, orderType: defaults.orderType, paymentMethod: defaults.paymentMethod };
+    const branchId = simple ? defaults?.branchId : "";
+    requireValue(!simple || (typeof branchId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(branchId)), "Choose a default branch.");
+    // Previously saved uploads can have empty default values.
+    const { orderType = "unknown", paymentMethod = "unknown" } = classification({
+      orderType: defaults?.orderType === "" ? undefined : defaults?.orderType,
+      paymentMethod: defaults?.paymentMethod === "" ? undefined : defaults?.paymentMethod,
+    });
+    options.saleDefaults = { branchId: branchId ?? "", orderType, paymentMethod };
+    if (data.saleOverrides !== undefined) {
+      requireValue(data.saleOverrides && typeof data.saleOverrides === "object" && !Array.isArray(data.saleOverrides),
+        "Choose valid orders to override.");
+      const entries = Object.entries(data.saleOverrides);
+      requireValue(entries.length <= totalRows, "Too many orders were selected for overrides.");
+      const saleOverrides: SaleOverrides = {};
+      for (const [key, value] of entries) {
+        requireValue(/^[0-9a-f]{64}$/.test(key), "Choose valid orders to override.");
+        const override = classification(value);
+        requireValue(override.orderType || override.paymentMethod, "Choose a payment method or order type to override.");
+        saleOverrides[key] = override;
+      }
+      if (entries.length) options.saleOverrides = saleOverrides;
+    }
   }
   for (const key of ["branch", "product", "staff"] as const) {
     const aliases = data.aliases?.[key] ?? "";
@@ -410,11 +446,15 @@ const payments: Record<PaymentMethod, string[]> = {
     "connect ips",
   ],
 };
-function paymentFor(raw: string, required: boolean) {
-  if (!raw && !required) return null;
-  const value = (Object.keys(payments) as PaymentMethod[]).find((method) =>
+function knownPaymentFor(raw: string) {
+  return (Object.keys(payments) as PaymentMethod[]).find((method) =>
     payments[method].includes(normalizedKey(raw)),
   );
+}
+
+function expensePaymentFor(raw: string) {
+  if (!raw) return null;
+  const value = knownPaymentFor(raw);
   requireValue(
     value,
     "Use a supported payment method (cash, card, wallet, or QR/bank).",
@@ -439,10 +479,10 @@ function orderTypeFor(raw: string): OrderType | null {
     ].includes(value)
   )
     return "takeaway";
-  throw new SalesRequestError(
-    "Use dine-in or takeaway/pickup as the order type.",
-  );
+  return null;
 }
+
+const missingClassifications = new Set(["unknown", "not recorded", "unknown not recorded", "n a", "na"]);
 
 function matching(choices: Choice[], name: string, sku = "") {
   const bySku = sku
@@ -513,8 +553,9 @@ type SaleLine = {
   bill: string;
   time: string;
   contact: Contact;
-  payment: string;
-  orderType: OrderType | null;
+  originalPayment: string;
+  paymentMethod: HistoricalPaymentMethod | null;
+  orderType: HistoricalOrderType | null;
   table: string;
   staff: string;
   discount: number | null;
@@ -565,9 +606,15 @@ export function normalizeRows(input: {
       source: sourceValues(row, options, headers),
     });
   }
+  function sourceClassification<T extends string>(row: CsvRow, raw: string, label: string, parse: (value: string) => T | null | undefined) {
+    if (!raw) return null;
+    if (missingClassifications.has(normalizedKey(raw))) return "unknown";
+    const value = parse(raw);
+    if (!value) issue(row, "warning", `Unrecognized ${label}. Review the order and enter an override if you have a verified value.`);
+    return value ?? "unknown";
+  }
   function add(
     record: ImportRecord,
-    sources: CsvRow[],
     label: string,
     details: string,
   ) {
@@ -575,20 +622,29 @@ export function normalizeRows(input: {
       !keys.has(record.key),
       "This external record ID is repeated for the same date and branch.",
     );
-    records.push(record);
     keys.add(record.key);
     if (record.date) dates.push(record.date);
-    for (const source of sources) {
+    const branch = refs.branch.find(({ id }) => id === record.branchId)?.name ?? "Cafe-wide";
+    if (record.kind === "sales") {
+      const { orderType, paymentMethod } = record;
+      const fromSourceOrDefaults = { orderType, paymentMethod };
+      const values = { ...fromSourceOrDefaults, ...options.saleOverrides?.[record.key] };
+      Object.assign(record, values);
       previewRows.push({
-        row: source.row,
-        date: record.date ?? "",
-        branch:
-          refs.branch.find(({ id }) => id === record.branchId)?.name ??
-          "Cafe-wide",
-        record: label,
-        details,
+        row: record.row, date: record.date, branch, record: label, details,
+        sale: {
+          occurred: record.occurred, customer: record.contact.name || null,
+          ...(simple ? {} : { phone: record.contact.phone }),
+          subtotalNpr: record.subtotalNpr, reportedTotalNpr: record.totalNpr,
+          adjustmentNpr: record.historicalAdjustmentNpr ?? record.discountNpr,
+          items: record.items.map(({ name, quantity, unitPriceNpr }) => ({ name, quantity, unitPriceNpr })),
+          classification: { key: record.key, values, fromSourceOrDefaults },
+        },
       });
+    } else {
+      previewRows.push({ row: record.row, date: record.date ?? "", branch, record: label, details });
     }
+    records.push(record);
   }
   function branchFor(raw: string) {
     if (!raw) return target;
@@ -640,19 +696,22 @@ export function normalizeRows(input: {
       "Movement history updates analytics only. Adjustment quantities are signed changes in the item’s current unit.",
     );
   let missingIdentifiers = false;
+  const fallbackPayment = options.saleDefaults?.paymentMethod || "unknown";
+  const fallbackOrderType = options.saleDefaults?.orderType || "unknown";
+  const simpleBranch = options.saleDefaults?.branchId;
   if (simple) {
-    const defaults = options.saleDefaults;
-    requireValue(defaults?.orderType && defaults.paymentMethod, "Choose the historical sales defaults.");
-    requireValue(refs.branch.some(({ id }) => id === defaults.branchId), "The default branch is unavailable in this cafe.");
+    requireValue(simpleBranch && refs.branch.some(({ id }) => id === simpleBranch), "The default branch is unavailable in this cafe.");
     warnings.push("Each row is one order. Sales with a name only retain it on the bill. A valid Nepal mobile number can link a customer.");
   }
 
   for (const [index, row] of rows.entries()) {
     const get = (key: string) => row.cells[options.mapping[key]] ?? "";
     try {
-      if (simple && options.saleDefaults) {
-        const { branchId, orderType, paymentMethod } = options.saleDefaults;
-        requireValue(orderType && paymentMethod, "Choose the historical sales defaults.");
+      if (simple && simpleBranch) {
+        const branchId = simpleBranch;
+        const originalPaymentMethod = get("payment") || null;
+        const paymentMethod = sourceClassification(row, get("payment"), "payment method", knownPaymentFor) ?? fallbackPayment;
+        const orderType = sourceClassification(row, get("orderType"), "order type", orderTypeFor) ?? fallbackOrderType;
         const { date, occurred } = simpleSaleTime(row.cells[simple.time], options.dateFormat);
         const contact = simpleSaleContact(row.cells[simple.customer]);
         if (contact.name) requiredText(contact.name, "Customer name");
@@ -695,13 +754,9 @@ export function normalizeRows(input: {
         add({
           kind: "sales", key: digest(cafeId, "simple-sales", fileHash, index), branchId, date, occurred, row: row.row, rowCount: 1,
           sourceRows: [row.row], externalId: null, externalOrderNumber: null, externalBillNumber: null, items,
-          originalPaymentMethod: paymentMethod, paymentMethod, orderType, contact, tableName: null, staffName: "", staffProfileId: null,
+          originalPaymentMethod, paymentMethod, orderType, contact, tableName: null, staffName: "", staffProfileId: null,
           subtotalNpr, discountNpr: Math.max(0, adjustment) / 100, totalNpr, historicalAdjustmentNpr: adjustment / 100, createCustomer,
-        }, [row], contact.name || "Walk-in", "");
-        previewRows.at(-1)!.sale = {
-          occurred, customer: contact.name || null, subtotalNpr, reportedTotalNpr: totalNpr, adjustmentNpr: adjustment / 100,
-          items: items.map(({ name, quantity, unitPriceNpr }) => ({ name, quantity, unitPriceNpr })),
-        };
+        }, contact.name || "Walk-in", "");
         continue;
       }
       const externalId = get("externalId") || null;
@@ -721,7 +776,6 @@ export function normalizeRows(input: {
             externalId,
             contact,
           },
-          [row],
           contact.name,
           contact.phone ?? "No phone",
         );
@@ -776,8 +830,9 @@ export function normalizeRows(input: {
           bill,
           time: get("time"),
           contact: contactFor(get, false),
-          payment: get("payment"),
-          orderType: orderTypeFor(get("orderType")),
+          originalPayment: get("payment"),
+          paymentMethod: sourceClassification(row, get("payment"), "payment method", knownPaymentFor),
+          orderType: sourceClassification(row, get("orderType"), "order type", orderTypeFor),
           table: get("table"),
           staff: get("staff"),
           discount: money(get("discount"), "Discount", true),
@@ -825,9 +880,8 @@ export function normalizeRows(input: {
             description,
             amountNpr,
             originalPaymentMethod,
-            paymentMethod: paymentFor(get("payment"), false),
+            paymentMethod: expensePaymentFor(get("payment")),
           },
-          [row],
           description,
           `NPR ${amountNpr.toFixed(2)} · ${expenseCategories[category]}`,
         );
@@ -883,7 +937,6 @@ export function normalizeRows(input: {
             unitCostNpr: money(get("cost"), "Unit cost", true),
             reason: reason || null,
           },
-          [row],
           choice.name,
           `${movement} · ${number} ${choice.unit}`,
         );
@@ -962,22 +1015,13 @@ export function normalizeRows(input: {
           "customer name",
         ) ?? "";
       const contact = { phone, name: customerName, email: null };
-      const originalPayments = lines
-        .map(({ payment }) => payment)
-        .filter(Boolean);
-      const paymentMethod = common(
-        originalPayments.map((value) => paymentFor(value, true)),
-        "payment method",
-      );
-      requireValue(paymentMethod, "Supply a payment method for the sale.");
-      const orderType = common(
-        lines.map(({ orderType }) => orderType),
-        "order type",
-      );
-      requireValue(
-        orderType,
-        "Supply dine-in or takeaway/pickup for the sale.",
-      );
+      const recordedPayments = lines.map(({ paymentMethod }) => paymentMethod);
+      const paymentMethod = common(recordedPayments.filter((method) => method !== "unknown"), "payment method")
+        ?? (recordedPayments.includes("unknown") ? "unknown" : fallbackPayment);
+      const originalPaymentMethod = lines.find((line) => line.paymentMethod === paymentMethod)?.originalPayment || null;
+      const recordedOrderTypes = lines.map(({ orderType }) => orderType);
+      const orderType = common(recordedOrderTypes.filter((type) => type !== "unknown"), "order type")
+        ?? (recordedOrderTypes.includes("unknown") ? "unknown" : fallbackOrderType);
       const tableName = common(
         lines.map(({ table }) => table),
         "table name",
@@ -1095,7 +1139,7 @@ export function normalizeRows(input: {
           externalBillNumber,
           externalOrderNumber,
           items,
-          originalPaymentMethod: originalPayments[0],
+          originalPaymentMethod,
           paymentMethod,
           orderType,
           contact,
@@ -1104,7 +1148,6 @@ export function normalizeRows(input: {
           staffProfileId: staff?.id ?? null,
           createCustomer: options.createCustomers,
         },
-        lines.map(({ row }) => row),
         externalId ?? items[0].name,
         `${items
           .map((item) => `${item.quantity} × ${item.name}`)
@@ -1128,6 +1171,8 @@ export function normalizeRows(input: {
     warnings.push(
       "Sales rows without an order or bill ID will create one order per row.",
     );
+  requireValue(Object.keys(options.saleOverrides ?? {}).every((key) => keys.has(key)),
+    "Some overrides no longer match this preview. Clear them and validate the current mapping again.");
   dates.sort();
   issues.sort((a, b) => a.row - b.row);
   const branchIds = new Set(records.map(({ branchId }) => branchId));
@@ -1138,7 +1183,7 @@ export function normalizeRows(input: {
   previewRows.sort((a, b) => a.row - b.row);
   const preview: ImportPreview = {
     rows: previewRows.slice(0, importPreviewPageSize),
-    ...(simple ? { normalizedCount: previewRows.length } : {}),
+    ...(type === "sales" ? { normalizedCount: previewRows.length } : {}),
     issues: issues.slice(0, 20),
     issueCount: issues.length,
     warnings,

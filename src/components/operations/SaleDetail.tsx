@@ -15,7 +15,7 @@ import { useWorkspaceRead } from "@/hooks/useWorkspaceRead";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { formatSalesDate, readSale, salesReadError, submitOrderCancellation } from "@/services/sales";
-import { orderTypes, paymentMethods, type Bill, type Order, type OrderItemSnapshot } from "@/types/sales";
+import { historicalOrderTypes, historicalPaymentMethods, type Bill, type Order, type OrderItemSnapshot } from "@/types/sales";
 import { CoreValidationError } from "@/utils/coreValidation";
 import { formatSaleNpr } from "@/utils/saleMath";
 
@@ -98,9 +98,12 @@ function Receipt({ bill, print }: { bill: Bill; print: boolean }) {
           <DetailValue label="Order">{bill.orderNumber}</DetailValue>
           {bill.tableName && <DetailValue label="Table">{bill.tableName}</DetailValue>}
           {bill.customerName && <DetailValue label="Customer">{bill.customerName}</DetailValue>}
-          <DetailValue label="Payment method">{paymentMethods[bill.paymentMethod]}</DetailValue>
+          <DetailValue label="Payment method">{historicalPaymentMethods[bill.paymentMethod]}</DetailValue>
           {bill.staffName && <DetailValue label="Issued by">{bill.staffName}</DetailValue>}
-          {bill.source === "import" && <DetailValue label="Source">Historical import</DetailValue>}
+          {bill.source === "import" && <>
+            <DetailValue label="Order type">{historicalOrderTypes[bill.orderType]}</DetailValue>
+            <DetailValue label="Source">Historical import</DetailValue>
+          </>}
         </dl>
         <div className="overflow-x-auto"><LineItems items={bill.items} /></div>
         <SaleTotals sale={bill} />
@@ -130,10 +133,10 @@ function OrderDocument({ order, refresh }: { order: Order; refresh: () => void }
           <DetailValue label="Customer">{order.customerName ?? "Walk-in Customer"}</DetailValue>
           <DetailValue label="Staff">{order.staffName || "—"}</DetailValue>
           {order.source === "import" && <DetailValue label="Source">Historical import</DetailValue>}
-          <DetailValue label="Order type">{orderTypes[order.orderType]}</DetailValue>
+          <DetailValue label="Order type">{historicalOrderTypes[order.orderType]}</DetailValue>
           {order.tableName && <DetailValue label="Table">{order.tableName}</DetailValue>}
           <DetailValue label="Payment status"><span className="capitalize">{order.paymentStatus}</span></DetailValue>
-          <DetailValue label="Payment method">{order.paymentMethod ? paymentMethods[order.paymentMethod] : "—"}</DetailValue>
+          <DetailValue label="Payment method">{order.paymentMethod ? historicalPaymentMethods[order.paymentMethod] : "—"}</DetailValue>
           <DetailValue label="Created">{formatSalesDate(order.createdAt)}</DetailValue>
           {order.confirmedAt && <DetailValue label="Confirmed">{formatSalesDate(order.confirmedAt)}</DetailValue>}
           {order.completedAt && <DetailValue label="Completed">{formatSalesDate(order.completedAt)}</DetailValue>}

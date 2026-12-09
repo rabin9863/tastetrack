@@ -1,5 +1,5 @@
 import type { DailyAnalytics, HourlyAnalytics, SalesTotals } from "@/types/analytics";
-import { paymentMethods, type PaymentMethod } from "@/types/sales";
+import { historicalPaymentMethods, unknownSaleClassification, type HistoricalPaymentMethod } from "@/types/sales";
 import { nepalStartOfDay } from "@/utils/nepalDate";
 import { formatSaleNpr } from "@/utils/saleMath";
 
@@ -11,7 +11,7 @@ export type AnalyticsPreset = keyof typeof analyticsPresets;
 export type AnalyticsRange = { from: string; through: string };
 const dayMilliseconds = 86_400_000;
 export const maxAnalyticsDays = 93;
-export const paymentKeys = Object.keys(paymentMethods) as PaymentMethod[];
+const paymentKeys = Object.keys(historicalPaymentMethods) as HistoricalPaymentMethod[];
 
 function dateKey(date: Date) { return date.toISOString().slice(0, 10); }
 function utcDate(date: string) { return new Date(`${date}T00:00:00Z`); }
@@ -90,6 +90,7 @@ export function emptySales(): SalesTotals {
     grossSalesPaisa: 0, netSalesPaisa: 0, discountPaisa: 0, historicalIncreasePaisa: 0, orderCount: 0, billCount: 0, itemQuantity: 0,
     discountedOrderCount: 0, fixedDiscountOrderCount: 0, percentageDiscountOrderCount: 0,
     dineInOrderCount: 0, takeawayOrderCount: 0, dineInSalesPaisa: 0, takeawaySalesPaisa: 0,
+    unknownOrderTypeCount: 0, unknownOrderTypeSalesPaisa: 0,
     customerLinkedOrderCount: 0, walkInOrderCount: 0, payments: {},
   };
 }
@@ -108,6 +109,25 @@ export function sumSales(rows: readonly SalesTotals[]) {
     }
   }
   return result;
+}
+
+export function orderTypeBreakdown(totals: SalesTotals) {
+  return [
+    { name: "Dine-in", value: totals.dineInSalesPaisa, orders: totals.dineInOrderCount },
+    { name: "Takeaway", value: totals.takeawaySalesPaisa, orders: totals.takeawayOrderCount },
+    ...(totals.unknownOrderTypeCount ? [
+      { name: unknownSaleClassification, value: totals.unknownOrderTypeSalesPaisa, orders: totals.unknownOrderTypeCount },
+    ] : []),
+  ];
+}
+
+export function paymentBreakdown(totals: SalesTotals) {
+  return paymentKeys.filter((method) => method !== "unknown" || Boolean(totals.payments.unknown))
+    .map((method) => ({
+      name: historicalPaymentMethods[method],
+      value: totals.payments[method]?.salesPaisa ?? 0,
+      orders: totals.payments[method]?.orderCount ?? 0,
+    }));
 }
 
 const dayLabel = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short", day: "numeric" });

@@ -301,7 +301,8 @@ test("four-column historical sales reconcile both adjustment directions, import 
   assert.deepEqual(first.options.mapping, { time: 0, customer: 1, items: 2, total: 3 });
   assert.equal((await action(first, "validate", { options: first.options })).status, 400);
   assert.equal((await action(first, "validate", { options: simpleOptions(first, ids.outside) })).status, 403);
-  const review = await validate(first, simpleOptions(first, ids.annex));
+  const review = await validate(first, { ...first.options, createCustomers: true,
+    saleDefaults: { ...first.options.saleDefaults, branchId: ids.annex } });
   assert.equal(review.status, "ready");
   assert.equal(review.preview.orders, 3);
   assert.equal(review.preview.customersToCreate, 1);
@@ -321,7 +322,8 @@ test("four-column historical sales reconcile both adjustment directions, import 
   const daily = aggregate("analyticsDaily", ids.annex, date);
   const priorSales = (await daily.get()).get("netSalesPaisa") ?? 0;
   const firstDuplicate = await job(upload("sales", source.replaceAll("\n", "\r\n"), { fileName: "renamed.csv" }));
-  const concurrent = await validate(firstDuplicate, simpleOptions(firstDuplicate, ids.annex));
+  const concurrent = await validate(firstDuplicate, { ...firstDuplicate.options, createCustomers: true,
+    saleDefaults: { ...firstDuplicate.options.saleDefaults, branchId: ids.annex } });
   const completed = await Promise.all([run(review), run(concurrent)]);
   assert.equal(completed.reduce((sum, result) => sum + result.importedRows, 0), 3);
   assert.equal(completed.reduce((sum, result) => sum + result.skippedRows, 0), 3);
@@ -333,6 +335,8 @@ test("four-column historical sales reconcile both adjustment directions, import 
   assert.equal(afterImport.length, 3);
   assert.equal((await imports("orders")).docs.filter((order) => order.get("historicalAdjustmentNpr") !== undefined).length, 3);
   const [discounted] = afterImport.filter((bill) => bill.get("discountNpr") === 40);
+  assert.ok(afterImport.every((bill) => bill.get("paymentMethod") === "unknown" && bill.get("orderType") === "unknown"
+    && bill.get("paymentStatus") === "paid"));
   assert.equal(discounted.get("totalNpr"), 350);
   assert.equal(discounted.get("items")[0].unitPriceNpr, 165);
   assert.equal(discounted.get("items").reduce((sum, item) => sum + Math.round(item.lineTotalNpr * 100), 0), 35000);
@@ -404,4 +408,119 @@ test("four-column review pages expose all parsed rows even when another row is i
   assert.deepEqual(page.rows.map(({ sale }) => sale.items[0].name), ["Item 13", "Item 14"]);
   assert.equal((await request(url, { who: "outsider" })).status, 403);
   assert.equal((await request(url.replace("preview=1", "preview=2"))).status, 404);
+});
+
+test("historical classifications are scoped, reviewable, paid, and idempotent", async () => {
+  const branchId = `${ids.annex}-classified`;
+  await db.doc(`branches/${branchId}`).set({ cafeId: ids.cafe, name: "Classification test", status: "active" });
+  const baseRows = [
+    `${date} 10:00,Guest A,Latte x1 (NPR 100),100`,
+    `${date} 10:15,Guest B,Latte x2 (NPR 100),200`,
+    `${date} 10:30,Guest C,Latte x3 (NPR 100),300`,
+    `${date} 10:45,Guest D,Latte x4 (NPR 100),400`,
+  ];
+  const header = "Time,Customer,Items,Total";
+  const source = [
+    `${header},Payment Method,Order Type`,
+    `${baseRows[0]},Cash,Dine In`,
+    `${baseRows[1]},eSewa,Takeaway`,
+    `${baseRows[2]},,`,
+    `${baseRows[3]},Mixed tender,Unknown / Not recorded`,
+  ].join("\n");
+  const uploadJob = await job(upload("sales", source, { branchId }));
+  assert.deepEqual(uploadJob.options.saleDefaults, { branchId, paymentMethod: "unknown", orderType: "unknown" });
+  const review = await validate(uploadJob);
+  assert.equal(review.status, "ready");
+  assert.deepEqual(review.preview.rows.map(({ sale }) => sale.classification.values), [
+    { paymentMethod: "cash", orderType: "dine_in" },
+    { paymentMethod: "digital_wallet", orderType: "takeaway" },
+    { paymentMethod: "unknown", orderType: "unknown" },
+    { paymentMethod: "unknown", orderType: "unknown" },
+  ]);
+  const [cash, wallet, unknown, overridden] = review.preview.rows.map(({ sale }) => sale.classification.key);
+  const options = { ...review.options, saleOverrides: { [overridden]: { paymentMethod: "qr_bank", orderType: "dine_in" } } };
+  assert.equal((await action(review, "validate", { options, revision: review.revision }, "staff")).status, 403);
+  assert.equal((await action(review, "validate", { options, revision: review.revision }, "outsider")).status, 403);
+  assert.equal((await action(review, "validate", { options, revision: "stale-review" })).status, 409);
+  assert.equal((await action(review, "validate", { options: {
+    ...options, saleOverrides: { [overridden]: { paymentMethod: "unpaid" } },
+  } })).status, 400);
+  const updated = await job(action(review, "validate", { options, revision: review.revision }));
+  assert.equal((await action(review, "confirm", { confirmed: true, revision: review.revision })).status, 409);
+  assert.equal((await run(updated)).importedRows, 4);
+
+  const bills = await db.getAll(...[cash, wallet, unknown, overridden].map((key) => db.doc(`bills/import-${key}`)));
+  assert.deepEqual(bills.map((bill) => bill.get("paymentMethod")), ["cash", "digital_wallet", "unknown", "qr_bank"]);
+  assert.deepEqual(bills.map((bill) => bill.get("orderType")), ["dine_in", "takeaway", "unknown", "dine_in"]);
+  assert.equal(bills[3].get("originalPaymentMethod"), "Mixed tender");
+  assert.equal(bills[2].get("paymentStatus"), "paid");
+  const paidOrder = await db.doc(`orders/${bills[2].id}`).get();
+  assert.equal(paidOrder.get("status"), "completed");
+  assert.equal(paidOrder.get("paymentStatus"), "paid");
+  assert.equal((await getDocFromServer(doc(accounts.owner.firestore, "bills", bills[2].id))).get("paymentMethod"), "unknown");
+  await assert.rejects(getDocFromServer(doc(accounts.outsider.firestore, "bills", bills[2].id)), { code: "permission-denied" });
+  await assert.rejects(updateDoc(doc(accounts.owner.firestore, "bills", bills[2].id), { paymentMethod: "cash" }), { code: "permission-denied" });
+  for (const rollup of [aggregate("analyticsDaily", branchId, date), aggregate("analyticsMonthly", branchId, date.slice(0, 7))]) {
+    const data = (await rollup.get()).data();
+    assert.equal(data.orderCount, 4);
+    assert.equal(data.billCount, 4);
+    assert.equal(data.netSalesPaisa, 100000);
+    assert.equal(data.takeawaySalesPaisa, 20000);
+    assert.equal(data.dineInSalesPaisa, 50000);
+    assert.equal(data.unknownOrderTypeCount, 1);
+    assert.equal(data.unknownOrderTypeSalesPaisa, 30000);
+    assert.deepEqual(data.payments, {
+      cash: { salesPaisa: 10000, orderCount: 1 },
+      digital_wallet: { salesPaisa: 20000, orderCount: 1 },
+      qr_bank: { salesPaisa: 40000, orderCount: 1 },
+      unknown: { salesPaisa: 30000, orderCount: 1 },
+    });
+  }
+  const performance = await ok(request("/api/analytics/performance", {
+    body: { cafeId: ids.cafe, branchId, preset: "custom", from: date, through: date },
+  }));
+  assert.equal(performance.totals.orders, 4);
+  assert.equal(performance.totals.averageOrderPaisa, 25000);
+  assert.equal(performance.sales.payments.unknown.salesPaisa, 30000);
+  assert.equal(performance.sales.unknownOrderTypeSalesPaisa, 30000);
+  const repeat = await validate(await job(upload("sales", [header, ...baseRows].join("\n"), { branchId })));
+  assert.equal(repeat.preview.duplicates, 4);
+  assert.ok(repeat.preview.rows.every(({ sale }) => sale.classification.alreadyImported));
+  assert.equal((await run(repeat)).skippedRows, 4);
+  assert.equal((await aggregate("analyticsDaily", branchId, date).get()).get("netSalesPaisa"), 100000);
+});
+
+test("live order and checkout endpoints reject historical unknown classifications", async () => {
+  const draft = { cafeId: ids.cafe, branchId: ids.main, customerId: null, items: [{ menuItemId: ids.latte, quantity: 1, unitPriceNpr: 600 }] };
+  for (const [path, classification, message] of [
+    ["/api/sales/open", { orderType: "unknown" }, /valid order type/i],
+    ["/api/sales", { orderType: "unknown", paymentMethod: "cash" }, /valid order type/i],
+    ["/api/sales", { orderType: "takeaway", paymentMethod: "unknown" }, /choose a payment method/i],
+  ]) {
+    const result = await request(path, { body: { ...draft, ...classification } });
+    assert.equal(result.status, 400);
+    assert.match(result.data.message, message);
+  }
+});
+
+test("a 481-order export with four columns imports a complete paid history", { timeout: 120_000 }, async () => {
+  const branchId = `${ids.annex}-481`;
+  await db.doc(`branches/${branchId}`).set({ cafeId: ids.cafe, name: "Volume test", status: "active" });
+  const source = ["Time,Customer,Items,Total",
+    ...Array.from({ length: 481 }, () => `${date} 10:00,,Latte x2 (NPR 100),200`),
+  ].join("\n");
+  const review = await validate(await job(upload("sales", source, { branchId })));
+  assert.equal(review.preview.normalizedCount, 481);
+  assert.equal(review.preview.orders, 481);
+  const lastPage = await ok(request(`/api/imports?cafeId=${ids.cafe}&jobId=${review.id}&preview=40`));
+  assert.equal(lastPage.rows.length, 1);
+  const completed = await run(review);
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.importedRows, 481);
+  const daily = (await aggregate("analyticsDaily", branchId, date).get()).data();
+  assert.equal(daily.orderCount, 481);
+  assert.equal(daily.billCount, 481);
+  assert.equal(daily.unknownOrderTypeCount, 481);
+  assert.equal(daily.netSalesPaisa, 9620000);
+  assert.deepEqual(daily.payments, { unknown: { orderCount: 481, salesPaisa: 9620000 } });
 });

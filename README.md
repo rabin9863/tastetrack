@@ -63,6 +63,12 @@ Never set `FIRESTORE_EMULATOR_HOST` or `FIREBASE_AUTH_EMULATOR_HOST` on a hosted
 
 ## Testing
 
+Run the historical classification unit tests with Node.js 24:
+
+```bash
+node --experimental-transform-types --test tests/unit/*.test.mjs
+```
+
 With the emulators and the app running on `127.0.0.1:3012` (see above):
 
 ```bash

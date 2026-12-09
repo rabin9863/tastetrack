@@ -20,9 +20,8 @@ import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { averagePaisa, canReadAnalytics, type AnalyticsReadScope } from "@/services/analytics";
 import { readDailySales, readHourlySales, readSalesTotalsPeriod } from "@/services/analyticsReports";
 import { nepalDateInput } from "@/utils/nepalDate";
-import { paymentMethods } from "@/types/sales";
 import {
-  dailyTrend, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, paymentKeys, sumSales,
+  dailyTrend, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, orderTypeBreakdown, paymentBreakdown, sumSales,
 } from "@/utils/analyticsView";
 
 function SalesChart({ trend, title = "Sales over time" }: { trend: ReturnType<typeof dailyTrend>; title?: string }) {
@@ -149,13 +148,8 @@ export function SalesAnalyticsPage() {
                   data={state.data.trend.map(({ label, orders }) => ({ label, value: orders }))} />
               </div>
               <div className="grid gap-4 lg:grid-cols-2">
-                <RevenueBreakdown title="Dine-in vs takeaway" rows={[
-                  { name: "Dine-in", value: totals.dineInSalesPaisa, orders: totals.dineInOrderCount },
-                  { name: "Takeaway", value: totals.takeawaySalesPaisa, orders: totals.takeawayOrderCount },
-                ]} />
-                <RevenueBreakdown title="Payment methods" rows={paymentKeys.map((method) => ({
-                  name: paymentMethods[method], value: totals.payments[method]?.salesPaisa ?? 0, orders: totals.payments[method]?.orderCount ?? 0,
-                }))} />
+                <RevenueBreakdown title="Order types" rows={orderTypeBreakdown(totals)} />
+                <RevenueBreakdown title="Payment methods" rows={paymentBreakdown(totals)} />
               </div>
               <HourlySales scope={scope} trend={state.data.trend} />
             </> : <NoSales />}

@@ -10,8 +10,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { postSale } from "@/services/sales";
 import type { BusinessPerformanceReport, PerformanceTotals } from "@/types/businessPerformance";
-import { paymentMethods } from "@/types/sales";
-import { formatAnalyticsDate, formatAnalyticsRange, formatPaisa, historyStart, integerLabel, type AnalyticsRange } from "@/utils/analyticsView";
+import { formatAnalyticsDate, formatAnalyticsRange, formatPaisa, historyStart, integerLabel, orderTypeBreakdown, paymentBreakdown, type AnalyticsRange } from "@/utils/analyticsView";
 import { performanceChange, performancePresets, validatePerformanceRange, type PerformancePreset } from "@/utils/businessPerformance";
 import { nepalDateInput } from "@/utils/nepalDate";
 
@@ -236,10 +235,11 @@ function PerformanceResults({ report }: { report: BusinessPerformanceReport }) {
         </div>)}
         {totals.orders > 0 && <>
           <div><dt className="text-sm text-slate-600">Order mix</dt>
-            <dd className="text-sm font-semibold">{integerLabel.format(sales.dineInOrderCount)} dine-in · {integerLabel.format(sales.takeawayOrderCount)} takeaway</dd></div>
+            <dd><ul className="text-sm font-semibold">{orderTypeBreakdown(sales).map(({ name, orders }) =>
+              <li key={name}>{name} · {integerLabel.format(orders)}</li>)}</ul></dd></div>
           <div><dt className="text-sm text-slate-600">Payment method mix</dt>
-            <dd><ul className="text-sm font-semibold">{Object.entries(sales.payments).map(([key, value]) =>
-              <li key={key}>{paymentMethods[key as keyof typeof paymentMethods]} · {integerLabel.format(value.orderCount)}</li>)}</ul></dd></div>
+            <dd><ul className="text-sm font-semibold">{paymentBreakdown(sales).filter(({ orders }) => orders > 0).map(({ name, orders }) =>
+              <li key={name}>{name} · {integerLabel.format(orders)}</li>)}</ul></dd></div>
         </>}
       </dl>
     </section>}

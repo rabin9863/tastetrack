@@ -50,6 +50,8 @@ export function applyCheckoutAnalytics(
   const discount = nprToPaisa(event.discountNpr);
   const increase = nprToPaisa(Math.max(0, -(event.historicalAdjustmentNpr ?? 0)));
   const dineIn = event.orderType === "dine_in";
+  const takeaway = event.orderType === "takeaway";
+  const unknownOrderType = event.orderType === "unknown";
   const productSales = productDeltas(event.items, gross, discount);
   const totals = {
     ...increments({
@@ -57,11 +59,12 @@ export function applyCheckoutAnalytics(
       discountedOrderCount: discount > 0 ? 1 : 0,
       fixedDiscountOrderCount: discount > 0 && event.discountType === "fixed" ? 1 : 0,
       percentageDiscountOrderCount: discount > 0 && event.discountType === "percentage" ? 1 : 0,
-      dineInOrderCount: dineIn ? 1 : 0, takeawayOrderCount: dineIn ? 0 : 1,
-      dineInSalesPaisa: dineIn ? net : 0, takeawaySalesPaisa: dineIn ? 0 : net,
+      dineInOrderCount: dineIn ? 1 : 0, takeawayOrderCount: takeaway ? 1 : 0,
+      dineInSalesPaisa: dineIn ? net : 0, takeawaySalesPaisa: takeaway ? net : 0,
       customerLinkedOrderCount: customerId ? 1 : 0, walkInOrderCount: customerId ? 0 : 1,
     }),
     payments: { [event.paymentMethod]: increments({ salesPaisa: net, orderCount: 1 }) },
+    ...(unknownOrderType ? increments({ unknownOrderTypeCount: 1, unknownOrderTypeSalesPaisa: net }) : {}),
     ...(increase ? increments({ historicalIncreasePaisa: increase }) : {}),
   };
   const days = { businessDate: period.businessDate, dayOfWeek: period.dayOfWeek, dayOfWeekNumber: period.dayOfWeekNumber };
@@ -114,7 +117,8 @@ export function applyCheckoutAnalytics(
       ...scope, customerId, updatedAt, firstVisitAt: time.first, lastVisitAt: time.last,
       ...increments({
         totalOrders: 1, totalVisits: 1, totalSpentPaisa: net, totalDiscountReceivedPaisa: discount,
-        dineInOrders: dineIn ? 1 : 0, takeawayOrders: dineIn ? 0 : 1,
+        dineInOrders: dineIn ? 1 : 0, takeawayOrders: takeaway ? 1 : 0,
+        ...(unknownOrderType ? { unknownOrderTypeOrders: 1 } : {}),
       }),
     }, { merge: true });
   }
@@ -126,7 +130,8 @@ export function applyCheckoutAnalytics(
       lastSaleByUserId: time.last === timestamp ? event.issuedByUserId : prior?.lastSaleByUserId ?? event.issuedByUserId,
       ...increments({
         orderCount: 1, netSalesPaisa: net, itemQuantity, discountPaisa: discount,
-        dineInOrders: dineIn ? 1 : 0, takeawayOrders: dineIn ? 0 : 1,
+        dineInOrders: dineIn ? 1 : 0, takeawayOrders: takeaway ? 1 : 0,
+        ...(unknownOrderType ? { unknownOrderTypeOrders: 1 } : {}),
       }),
     }, { merge: true });
   }

@@ -15,6 +15,7 @@ import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import { canReadAnalytics, listAnalytics } from "@/services/analytics";
 import { readDailySales, readExpenseAnalytics, readHourlySales, readInventoryRanking, readProfitPeriod } from "@/services/analyticsReports";
 import { postSale } from "@/services/sales";
+import { unknownSaleClassification } from "@/types/sales";
 import type { MenuEngineeringReport, RfmReport } from "@/utils/advancedAnalytics";
 import { costCoverage } from "@/utils/menuCost";
 import { comparisonText, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, sumSales } from "@/utils/analyticsView";
@@ -53,12 +54,25 @@ export function BusinessInsightsReport() {
   const cards: { label: string; headline: string; detail: string; icon: typeof Coffee }[] = [];
   if (info) {
     const [hours, products, profit, waste, engineering, segmentation, expenses] = info.responses;
-    if (info.totals.netSalesPaisa > 0) {
-      const percent = integerLabel.format(100 * info.totals.takeawaySalesPaisa / info.totals.netSalesPaisa);
-      cards.push({ label: "Order mix", headline: `Takeaway generated ${percent}% of net sales.`,
+    const knownOrderTypeSales = info.totals.netSalesPaisa - info.totals.unknownOrderTypeSalesPaisa;
+    if (knownOrderTypeSales > 0) {
+      const percent = integerLabel.format(100 * info.totals.takeawaySalesPaisa / knownOrderTypeSales);
+      const basis = info.totals.unknownOrderTypeCount ? "net sales with a recorded order type" : "net sales";
+      cards.push({ label: "Order mix", headline: `Takeaway generated ${percent}% of ${basis}.`,
         detail: `${formatPaisa(info.totals.takeawaySalesPaisa)} across ${integerLabel.format(info.totals.takeawayOrderCount)} takeaway ${info.totals.takeawayOrderCount === 1 ? "order" : "orders"} · ${formatAnalyticsRange(range)}`,
         icon: ShoppingBag });
     }
+    const unknownPayment = info.totals.payments.unknown;
+    if (unknownPayment?.orderCount) cards.push({
+      label: "Payment method", headline: unknownSaleClassification,
+      detail: `${formatPaisa(unknownPayment.salesPaisa)} in net sales across ${integerLabel.format(unknownPayment.orderCount)} paid ${unknownPayment.orderCount === 1 ? "order" : "orders"} · ${formatAnalyticsRange(range)}`,
+      icon: ReceiptText,
+    });
+    if (info.totals.unknownOrderTypeCount) cards.push({
+      label: "Order type", headline: unknownSaleClassification,
+      detail: `${formatPaisa(info.totals.unknownOrderTypeSalesPaisa)} in net sales across ${integerLabel.format(info.totals.unknownOrderTypeCount)} ${info.totals.unknownOrderTypeCount === 1 ? "order" : "orders"} · ${formatAnalyticsRange(range)}`,
+      icon: ShoppingBag,
+    });
     if (hours.status === "fulfilled" && hours.value.length > 0 && info.latestDay) {
       const peak = hourlyTrend(hours.value).filter(({ orders }) => orders > 0)
         .sort((a, b) => b.value - a.value || b.orders - a.orders)[0];
