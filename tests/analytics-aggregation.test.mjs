@@ -230,16 +230,113 @@ test("aggregate reads enforce cafe, role and plan, and aggregate writes are serv
   const outsider = accounts.outsider.firestore;
   const admin = accounts.admin.firestore;
   const dailyDoc = (firestore) => doc(firestore, "analyticsDaily", daily.id);
-  assert.ok((await getDocFromServer(dailyDoc(owner))).exists());
-  for (const client of [outsider, staff]) await assert.rejects(getDocFromServer(dailyDoc(client)), { code: "permission-denied" });
+  for (const client of [owner, admin, outsider, staff]) {
+    await assert.rejects(getDocFromServer(dailyDoc(client)), { code: "permission-denied" });
+  }
   await assert.rejects(setDoc(dailyDoc(owner), { orderCount: 99 }, { merge: true }), { code: "permission-denied" });
   await assert.rejects(setDoc(doc(owner, "expenses", randomUUID()), { cafeId: ids.cafe }), { code: "permission-denied" });
   const profitId = record("analyticsProfit", ids.branch, "daily", day).id;
   await assert.rejects(getDocFromServer(doc(admin, "analyticsProfit", profitId)), { code: "permission-denied" });
-  const products = await getDocsFromServer(query(collection(owner, "analyticsProducts"),
-    where("cafeId", "==", ids.cafe), where("branchId", "==", ids.branch), orderBy("unitsSold", "desc"), limit(21)));
-  assert.equal(products.size, 2);
+  const lifetimeProducts = query(collection(owner, "analyticsProducts"),
+    where("cafeId", "==", ids.cafe), where("branchId", "==", ids.branch), orderBy("unitsSold", "desc"), limit(21));
+  assert.equal((await getDocsFromServer(lifetimeProducts)).size, 2);
+  const request = { ...scope, from: day, through: day };
+  const period = (actor, kind, fields = {}) => send(actor, "/api/analytics/period", { ...request, kind, ...fields });
+  assert.equal((await ok(period("owner", "daily"))).length, 1);
+  assert.equal((await ok(period("owner", "profit"))).hasSales, true);
+  assert.equal((await period("admin", "profit")).status, 403);
+  assert.equal((await period("staff", "daily")).status, 403);
+  assert.equal((await period("outsider", "daily")).status, 403);
+  assert.equal((await period("owner", "daily", { branchId: ids.other })).status, 403);
+  assert.equal((await period("owner", "products")).status, 400);
+  const adminOverview = await ok(send("admin", "/api/analytics/performance", { ...request, preset: "custom" }));
+  assert.equal(adminOverview.cost, null);
+  assert.equal(adminOverview.totals.grossProfitPaisa, null);
   await db.doc(`subscriptions/${ids.cafe}`).update({ planId: "starter" });
-  assert.ok((await getDocFromServer(dailyDoc(owner))).exists());
+  assert.equal((await ok(period("owner", "daily"))).length, 1);
+  assert.equal((await period("owner", "profit")).status, 403);
   await assert.rejects(getDocFromServer(doc(owner, "analyticsProfit", profitId)), { code: "permission-denied" });
+  assert.equal((await getDocsFromServer(lifetimeProducts)).size, 2);
 });
+
+function nepalToday() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kathmandu" }).format(new Date());
+}
+
+function daysFrom(date, days) {
+  return new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function monthsAgo(today, months) {
+  const [year, month, dayOfMonth] = today.split("-").map(Number);
+  const last = new Date(Date.UTC(year, month - months, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month - 1 - months, Math.min(last, dayOfMonth))).toISOString().slice(0, 10);
+}
+
+for (const [planId, months] of [["starter", 3], ["growth", 12], ["pro", 36], ["enterprise", null]]) {
+  test(`${planId} enforces its Nepal analytics boundary across period readers`, async () => {
+    const today = nepalToday();
+    const edge = monthsAgo(today, months ?? 48);
+    const old = daysFrom(edge, -1);
+    const firstOfOldMonth = old.slice(0, 7) + "-01";
+    const nextMonth = new Date(Date.parse(firstOfOldMonth));
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const endOfOldMonth = daysFrom(nextMonth.toISOString().slice(0, 10), -1);
+    const subscription = db.doc(`subscriptions/${ids.cafe}`);
+    await subscription.update({ planId });
+    const records = db.batch();
+    for (const date of [edge, old]) {
+      const totals = { ...scope, netSalesPaisa: 12_000, orderCount: 1, itemQuantity: 1 };
+      records.set(record("analyticsDaily", ids.branch, date), { ...totals, businessDate: date });
+      records.set(record("analyticsHourly", ids.branch, date + "T12"), { ...totals, businessDate: date, hourKey: date + "T12", hour: 12 });
+      records.set(record("analyticsProfit", ids.branch, "daily", date), {
+        ...scope, periodType: "daily", periodKey: date, revenuePaisa: 12_000, estimatedFoodCostPaisa: 3_000, unknownCostUnits: 0,
+      });
+    }
+    records.set(record("analyticsMonthly", ids.branch, old.slice(0, 7)), {
+      ...scope, businessMonth: old.slice(0, 7), netSalesPaisa: 12_000,
+    });
+    await records.commit();
+
+    const range = { from: edge, through: edge };
+    const oldRange = { from: old, through: old };
+    const beyond = months === null ? 200 : 400;
+    const readPeriod = (kind, dates) => send("owner", "/api/analytics/period", { ...scope, ...dates, kind });
+    for (const kind of ["daily", "hourly"]) {
+      assert.equal((await ok(readPeriod(kind, range)))[0].netSalesPaisa, 12_000);
+      assert.equal((await readPeriod(kind, oldRange)).status, beyond);
+      assert.equal((await readPeriod(kind, { from: daysFrom(today, 1), through: daysFrom(today, 1) })).status, 400);
+    }
+    assert.equal((await readPeriod("monthly", { from: firstOfOldMonth, through: endOfOldMonth })).status, beyond);
+    const overview = (dates) => send("owner", "/api/analytics/performance", { ...scope, ...dates, preset: "custom" });
+    assert.equal((await ok(overview(range))).totals.netSalesPaisa, 12_000);
+    assert.equal((await overview(oldRange)).status, beyond);
+    const expenses = send("owner", "/api/analytics/expenses", { ...scope, range, previous: oldRange });
+    assert.equal((await expenses).status, planId === "starter" ? 403 : beyond);
+    if (planId === "starter") {
+      assert.equal((await readPeriod("profit", range)).status, 403);
+    } else {
+      assert.equal((await ok(readPeriod("profit", range))).cost.grossProfitPaisa, 9_000);
+      assert.equal((await readPeriod("profit", oldRange)).status, beyond);
+    }
+    const menu = await send("owner", "/api/analytics/advanced", { ...scope, ...oldRange, kind: "menu" });
+    assert.equal(menu.status, ["starter", "growth"].includes(planId) ? 403 : beyond);
+    for (const [collectionId, id] of [
+      ["analyticsDaily", record("analyticsDaily", ids.branch, old).id],
+      ["analyticsHourly", record("analyticsHourly", ids.branch, old + "T12").id],
+      ["analyticsMonthly", record("analyticsMonthly", ids.branch, old.slice(0, 7)).id],
+      ["analyticsProfit", record("analyticsProfit", ids.branch, "daily", old).id],
+    ]) {
+      const owner = accounts.owner.firestore;
+      await assert.rejects(getDocFromServer(doc(owner, collectionId, id)), { code: "permission-denied" });
+      const directList = query(collection(owner, collectionId), where("cafeId", "==", ids.cafe), limit(1));
+      await assert.rejects(getDocsFromServer(directList), { code: "permission-denied" });
+    }
+    if (planId === "enterprise") {
+      await subscription.update({ planId: "starter" });
+      assert.equal((await readPeriod("daily", oldRange)).status, 400);
+      assert.equal((await readPeriod("profit", oldRange)).status, 403);
+      assert.equal((await overview(oldRange)).status, 400);
+    }
+  });
+}

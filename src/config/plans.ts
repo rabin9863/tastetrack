@@ -18,20 +18,13 @@ export const featureGroups = {
     profitAnalytics: "Profit analytics",
     inventoryAnalytics: "Inventory analytics",
     staffAnalytics: "Staff analytics",
-    reviewAnalytics: "Review analytics",
-    ambienceAnalytics: "Ambience analytics",
   },
   "Advanced analytics": {
     rfmAnalysis: "RFM analysis",
     menuEngineering: "Menu engineering",
-    customerLifetimeValue: "Customer lifetime value",
-    advancedInventory: "Advanced inventory",
-    forecasting: "Forecasting",
   },
-  "Reports and data": {
-    reports: "Standard reports",
-    historicalImport: "Historical data import",
-    advancedReports: "Advanced reports",
+  "Historical data": {
+    historicalImport: "Historical CSV import",
   },
 } as const;
 
@@ -54,15 +47,14 @@ export interface SubscriptionPlan {
 
 const starterFeatures: readonly PlanFeature[] = [
   "dashboard", "pos", "orders", "billing", "customers", "menu", "expenses",
-  "salesAnalytics", "productAnalytics", "reports",
+  "salesAnalytics", "productAnalytics",
 ];
 const growthFeatures: readonly PlanFeature[] = [
   ...starterFeatures, "customerAnalytics", "profitAnalytics", "inventoryAnalytics",
-  "staffAnalytics", "reviewAnalytics", "historicalImport", "advancedReports",
+  "staffAnalytics", "historicalImport",
 ];
 const proFeatures: readonly PlanFeature[] = [
-  ...growthFeatures, "ambienceAnalytics", "rfmAnalysis", "menuEngineering", "customerLifetimeValue",
-  "advancedInventory", "forecasting",
+  ...growthFeatures, "rfmAnalysis", "menuEngineering",
 ];
 
 export const plans = {
@@ -114,6 +106,10 @@ export function getPlan(id: string | undefined): SubscriptionPlan | null {
 
 export function formatPlanPrice(price: number | null) {
   return price === null ? "Custom Pricing" : `NPR ${price.toLocaleString("en-NP")}`;
+}
+
+export function formatAnalyticsHistoryLimit(months: number | null) {
+  return months === null ? "No plan cutoff for period analytics" : `${months} months of period analytics history`;
 }
 
 export const trialDays = 14;

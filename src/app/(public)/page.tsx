@@ -39,7 +39,7 @@ export default function LandingPage() {
                   Turn cafe data into better business decisions.
                 </h1>
                 <p className="max-w-2xl text-lg leading-8 text-[var(--muted-foreground)]">
-                  TasteTrack brings sales, customer, inventory, review and performance
+                  TasteTrack brings sales, customer, inventory and performance
                   analytics together in one business intelligence platform designed for
                   modern cafes. Built with the needs of growing cafes in Nepal in mind.
                 </p>
@@ -167,8 +167,8 @@ export default function LandingPage() {
           <div className="mx-auto max-w-7xl space-y-10 px-4 py-16 sm:px-6 lg:px-8">
             <SectionHeader
               eyebrow="Analytics Coverage"
-              title="Deep analytics coverage, clearly staged."
-              description="These areas describe the analytics surface TasteTrack is designed to support. Advanced functionality is labelled as planned where it is not yet implemented."
+              title="Analytics from your cafe records."
+              description="Analytics availability depends on the cafe’s subscription and the user’s role."
             />
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {analyticsCoverage.map((section) => (
@@ -176,11 +176,7 @@ export default function LandingPage() {
                   <CardContent className="p-5">
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-semibold text-[var(--foreground)]">{section.title}</h3>
-                      {section.badge ? <Badge variant="warning">{section.badge}</Badge> : null}
                     </div>
-                    <p className="mb-3 text-xs font-semibold uppercase tracking-normal text-[var(--muted-foreground)]">
-                      Designed to eventually provide
-                    </p>
                     <ul className="grid gap-2 text-sm leading-6 text-[var(--muted-foreground)]">
                       {section.items.map((item) => (
                         <li className="flex items-start gap-2" key={item}>
@@ -192,11 +188,6 @@ export default function LandingPage() {
                         </li>
                       ))}
                     </ul>
-                    {section.title === "Ambience Analytics" ? (
-                      <p className="mt-4 rounded-md bg-[var(--surface-muted)] p-3 text-xs leading-5 text-[var(--muted-foreground)]">
-                        Correlation does not necessarily mean causation.
-                      </p>
-                    ) : null}
                   </CardContent>
                 </Card>
               ))}
@@ -236,9 +227,9 @@ export default function LandingPage() {
           <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
             <div className="space-y-5">
               <SectionHeader
-                eyebrow="Historical Data Migration"
+                eyebrow="Historical CSV Import"
                 title="Bring your cafe history with you."
-                description="Cafes adopting TasteTrack may already have useful records in older systems. TasteTrack is designed to support a structured migration process with administrator assistance."
+                description="Cafe owners and admins on Growth, Pro and Enterprise can import supported CSV records after reviewing the mapped rows."
               />
               <div className="flex flex-wrap gap-2">
                 {migrationSources.map((source) => (
@@ -248,8 +239,7 @@ export default function LandingPage() {
                 ))}
               </div>
               <p className="text-sm leading-6 text-[var(--muted-foreground)]">
-                Historical data import is planned and under development. This page does
-                not claim that arbitrary files can currently be imported.
+                Historical sales with missing payment methods or order types display those values as Unknown / Not recorded.
               </p>
             </div>
             <Card>
@@ -260,10 +250,10 @@ export default function LandingPage() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-[var(--foreground)]">
-                      Planned Migration Workflow
+                      Historical Import Workflow
                     </h3>
                     <p className="text-sm text-[var(--muted-foreground)]">
-                      Structured import flow for future milestones
+                      Review the mapped data before confirming the import
                     </p>
                   </div>
                 </div>

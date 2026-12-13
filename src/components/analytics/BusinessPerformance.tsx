@@ -12,6 +12,7 @@ import { postSale } from "@/services/sales";
 import type { BusinessPerformanceReport, PerformanceTotals } from "@/types/businessPerformance";
 import { formatAnalyticsDate, formatAnalyticsRange, formatPaisa, historyStart, integerLabel, orderTypeBreakdown, paymentBreakdown, type AnalyticsRange } from "@/utils/analyticsView";
 import { performanceChange, performancePresets, validatePerformanceRange, type PerformancePreset } from "@/utils/businessPerformance";
+import { incompleteCostMessage, salesLessExpensesLabel } from "@/utils/financialReconciliation";
 import { nepalDateInput } from "@/utils/nepalDate";
 
 const inputStyle = "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950";
@@ -20,14 +21,14 @@ const shortDate = new Intl.DateTimeFormat("en-NP", { timeZone: "UTC", day: "nume
 const monthLabel = new Intl.DateTimeFormat("en-NP", { timeZone: "UTC", month: "short", year: "numeric" });
 const compact = new Intl.NumberFormat("en-NP", { notation: "compact", maximumFractionDigits: 1 });
 const mainMetrics = {
-  netSalesPaisa: "Net sales", expensesPaisa: "Total expenses", netIncomePaisa: "Net income",
+  netSalesPaisa: "Net sales", expensesPaisa: "Recorded expenses", salesLessExpensesPaisa: salesLessExpensesLabel,
   orders: "Orders", averageOrderPaisa: "Average order value",
 } as const;
-const costMetrics = { cogsPaisa: "COGS", grossProfitPaisa: "Gross profit" } as const;
+const costMetrics = { foodCostPaisa: "Estimated food cost", grossProfitPaisa: "Estimated gross profit" } as const;
 const series = [
   { key: "netSalesPaisa", name: "Net sales", color: "#0369a1" },
-  { key: "expensesPaisa", name: "Expenses", color: "#b45309", dash: "6 4" },
-  { key: "netIncomePaisa", name: "Net income", color: "#047857", dash: "2 3" },
+  { key: "expensesPaisa", name: "Recorded expenses", color: "#b45309", dash: "6 4" },
+  { key: "salesLessExpensesPaisa", name: salesLessExpensesLabel, color: "#047857", dash: "2 3" },
 ] as const;
 
 type Filters = { preset: PerformancePreset; branch: string; custom: AnalyticsRange };
@@ -59,12 +60,13 @@ export function BusinessPerformance({ cafeId }: { cafeId: string }) {
   const branch = workspace?.branches.some(({ id }) => id === filters.branch) ? filters.branch
     : canConsolidate ? "" : workspace?.activeBranch?.id ?? "";
   const { preset, custom: { from, through } } = filters;
+  const rangeIssue = preset === "custom" ? validatePerformanceRange({ from, through }, today, earliest) : null;
   const read = useCallback(() => {
-    if (!user || (!canConsolidate && !branch)) return Promise.resolve(null);
+    if (rangeIssue || !user || (!canConsolidate && !branch)) return Promise.resolve(null);
     return postSale<BusinessPerformanceReport>(user, "/api/analytics/performance", {
       cafeId, branchId: branch || null, preset, from: preset === "custom" ? from : today, through,
     });
-  }, [user, canConsolidate, cafeId, branch, preset, from, through, today]);
+  }, [user, canConsolidate, cafeId, branch, preset, from, through, today, rangeIssue]);
   const state = useWorkspaceRead(read);
   const report = state.data;
   function apply(next: Filters) {
@@ -119,7 +121,8 @@ export function BusinessPerformance({ cafeId }: { cafeId: string }) {
       </form>}
     </div>
     <div aria-busy={state.status === "loading"} className="min-w-0 space-y-4">
-      {state.status === "loading" ? <AnalyticsLoading cards={5} label="Loading business performance" />
+      {rangeIssue ? <p role="status" className="text-sm text-slate-700">{rangeIssue}</p>
+        : state.status === "loading" ? <AnalyticsLoading cards={5} label="Loading business performance" />
         : state.status === "error" ? <AnalyticsErrorState error={state.error} retry={state.retry} />
           : report && (report.range ? <PerformanceResults report={report} />
             : <EmptyState title="This period is outside your plan’s analytics history" description="Choose a more recent period to see your results." />)}
@@ -215,6 +218,7 @@ function FinancialTrend({ report }: { report: BusinessPerformanceReport }) {
 
 function PerformanceResults({ report }: { report: BusinessPerformanceReport }) {
   const { sales, totals, bestSales, highestExpense, bestProduct, topCustomer } = report;
+  const costIssue = report.cost && incompleteCostMessage(report.cost.status);
   const highlights = [
     bestSales && { label: bestSales.key.includes("T") ? "Best sales hour" : "Best sales day", value: `${pointLabel(bestSales.key)} · ${formatPaisa(bestSales.netSalesPaisa)}` },
     highestExpense && { label: "Highest expense day", value: `${pointLabel(highestExpense.key)} · ${formatPaisa(highestExpense.expensesPaisa)}` },
@@ -224,7 +228,8 @@ function PerformanceResults({ report }: { report: BusinessPerformanceReport }) {
   return <>
     {report.previousRange && <p className="text-sm text-slate-600">Compared with {formatAnalyticsRange(report.previousRange)}</p>}
     <PerformanceMetrics report={report} labels={mainMetrics} />
-    {totals.cogsPaisa !== null && <PerformanceMetrics report={report} labels={costMetrics} />}
+    {totals.foodCostPaisa !== null && <PerformanceMetrics report={report} labels={costMetrics} />}
+    {costIssue && <p role="status" className="text-sm text-amber-900">{costIssue} Estimated gross profit is unavailable.</p>}
     <FinancialTrend report={report} />
     {totals.orders === 0 && totals.expensesPaisa === 0 && <p className="text-sm text-slate-600">No sales or expenses recorded for this period.</p>}
     {(highlights.length > 0 || totals.orders > 0) && <section className={panel} aria-labelledby="performance-highlights">

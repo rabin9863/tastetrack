@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { getPlan, type SubscriptionPlan } from "@/config/plans";
 import { useAuth } from "@/providers/AuthProvider";
-import { readBranches, readCafe, readSubscription, trialEnd } from "@/services/cafeService";
+import { observeSubscription, readBranches, readCafe, readSubscription, trialEnd } from "@/services/cafeService";
 import type { Branch, Cafe, Subscription } from "@/types";
 
 interface WorkspaceData {
@@ -44,6 +44,12 @@ export function useWorkspaceLoader() {
   useEffect(() => {
     if (!activeMembership) return;
     let current = true;
+    let unsubscribe: (() => void) | undefined;
+
+    function fail(error: unknown) {
+      if (process.env.NODE_ENV === "development") console.warn("TasteTrack cafe workspace", error);
+      if (current) setState({ status: "error", cafeId, data: null });
+    }
 
     async function load(membership: NonNullable<typeof activeMembership>) {
       try {
@@ -55,19 +61,20 @@ export function useWorkspaceLoader() {
           return;
         }
 
-        const [branches, subscription] = await Promise.all([
-          readBranches(cafeId, membership),
-          readSubscription(cafeId),
-        ]);
-        if (current) setState({ status: "ready", cafeId, data: { activeCafe, branches, subscription } });
+        const [branches, initialSubscription] = await Promise.all([readBranches(cafeId, membership), readSubscription(cafeId)]);
+        if (!current) return;
+        const receive = (subscription: Subscription | null) => {
+          if (current) setState({ status: "ready", cafeId, data: { activeCafe, branches, subscription } });
+        };
+        receive(initialSubscription);
+        unsubscribe = observeSubscription(cafeId, receive, fail);
       } catch (error) {
-        if (process.env.NODE_ENV === "development") console.warn("TasteTrack cafe workspace", error);
-        if (current) setState({ status: "error", cafeId, data: null });
+        fail(error);
       }
     }
 
     void load(activeMembership);
-    return () => { current = false; };
+    return () => { current = false; unsubscribe?.(); };
   }, [activeMembership, attempt, cafeId]);
 
   return { status: state.cafeId === cafeId ? state.status : "loading", data: state.cafeId === cafeId ? state.data : null, retry };

@@ -17,7 +17,7 @@ export const ANALYTICS_EVENTS = "analyticsEvents";
 export const advancedAnalyticsFeatures = { rfm: "rfmAnalysis", menu: "menuEngineering" } as const satisfies Record<string, PlanFeature>;
 export const ANALYTICS_PRODUCT_DAYS = "analyticsProductDays";
 
-// Firestore rules enforce the same mapping for direct, tenant-scoped reads.
+// Direct lifetime reads also enforce the applicable feature in Firestore rules.
 export const analyticsFeatures = {
   daily: "salesAnalytics",
   monthly: "salesAnalytics",

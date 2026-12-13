@@ -410,23 +410,20 @@ service cloud.firestore {
       allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
     }
 
-    // Mirror the feature map in src/config/analytics.ts and preserve owner-only profit access.
-    function analyticsReader(cafeId, advanced, ownerOnly) {
+    // Period and profit rollups are server-only so plan history can be checked at read time.
+    function analyticsReader(cafeId, advanced) {
       return coreManager(cafeId) && salesSubscription(cafeId)
         && (!advanced || get(/databases/$(database)/documents/subscriptions/$(cafeId)).data.planId
-          in ["growth", "pro", "enterprise"])
-        && (!ownerOnly || member(cafeId).role == "cafe_owner");
+          in ["growth", "pro", "enterprise"]);
     }
 
     match /{analyticsCollection}/{id} {
-      allow get: if analyticsCollection in ["analyticsDaily", "analyticsMonthly", "analyticsHourly", "analyticsProducts",
-          "analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"]
+      allow get: if analyticsCollection in ["analyticsProducts", "analyticsCustomers", "analyticsStaff", "analyticsInventory"]
         && analyticsReader(resource.data.cafeId, analyticsCollection in
-          ["analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"], analyticsCollection == "analyticsProfit");
-      allow list: if boundedCoreList() && analyticsCollection in ["analyticsDaily", "analyticsMonthly", "analyticsHourly", "analyticsProducts",
-          "analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"]
+          ["analyticsCustomers", "analyticsStaff", "analyticsInventory"]);
+      allow list: if boundedCoreList() && analyticsCollection in ["analyticsProducts", "analyticsCustomers", "analyticsStaff", "analyticsInventory"]
         && analyticsReader(resource.data.cafeId, analyticsCollection in
-          ["analyticsCustomers", "analyticsStaff", "analyticsInventory", "analyticsProfit"], analyticsCollection == "analyticsProfit");
+          ["analyticsCustomers", "analyticsStaff", "analyticsInventory"]);
     }
   }
 }

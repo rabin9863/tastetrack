@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { Firestore, type Query } from "firebase-admin/firestore";
+import { Firestore, type DocumentReference, type Query } from "firebase-admin/firestore";
 import indexManifest from "../../firestore.indexes.json";
 import { advancedAnalyticsRequest } from "../../src/services/server/analytics/advanced";
 
@@ -21,15 +21,17 @@ test("Menu Engineering explicitly orders daily totals to use the existing Firest
     .select("businessDate", "itemQuantity");
   const expectedProductQuery = query("analyticsProductDays").orderBy("businessDate").limit(6_001);
   const queries: Query[] = [];
+  const documents: Record<string, Record<string, unknown>> = {
+    [`users/${uid}`]: { status: "active" },
+    [`cafeMemberships/${cafeId}__${uid}`]: { status: "active", userId: uid, cafeId, role: "cafe_owner" },
+    [`cafes/${cafeId}`]: { status: "active" },
+    [`branches/${branchId}`]: { cafeId },
+    [`subscriptions/${cafeId}`]: { cafeId, status: "active", planId: "pro" },
+  };
   const transaction = {
-    getAll: async () => [
-      { status: "active" },
-      undefined,
-      { status: "active", userId: uid, cafeId, role: "cafe_owner" },
-      { status: "active" },
-      { cafeId },
-      { cafeId, status: "active", planId: "pro" },
-    ].map((data) => ({ data: () => data, get: (field: "cafeId") => data?.[field] })),
+    getAll: async (...refs: DocumentReference[]) => refs.map(({ path }) => ({
+      data: () => documents[path], get: (field: string) => documents[path]?.[field],
+    })),
     get: async (actual: Query) => {
       queries.push(actual);
       return { docs: [], size: 0 };

@@ -88,15 +88,16 @@ export async function authorizeImport(transaction: Transaction, db: Firestore, u
 }
 
 export async function authorizeAnalyticsRead(
-  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string, kind: AnalyticsKind, feature?: PlanFeature,
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, branchId: string | null, kind: AnalyticsKind, feature?: PlanFeature,
 ) {
   const records = await transaction.getAll(
-    ...cafeAccessRefs(db, uid, cafeId), db.collection(BRANCHES_COLLECTION).doc(branchId),
-    db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+    ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+    ...(branchId ? [db.collection(BRANCHES_COLLECTION).doc(branchId)] : []),
   );
   const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, analyticsPermissions[kind]);
-  const plan = activeSubscription(records[5], cafeId, new Date());
-  if (!plan || records[4].get("cafeId") !== cafeId || (actor.role === "cafe_staff" && !actor.branchIds?.includes(branchId))
+  const plan = activeSubscription(records[4], cafeId, new Date());
+  if (!plan || (branchId && records[5].get("cafeId") !== cafeId)
+    || (actor.role === "cafe_staff" && (!branchId || !actor.branchIds?.includes(branchId)))
     || !hasPlanFeature(plan, analyticsFeatures[kind]) || (feature && !hasPlanFeature(plan, feature))) {
     throw new SalesRequestError("Analytics are unavailable for this branch or subscription.", 403);
   }

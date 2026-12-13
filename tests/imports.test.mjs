@@ -362,7 +362,7 @@ test("four-column historical sales reconcile both adjustment directions, import 
   const all = await ok(request(destination, { body }));
   assert.equal(annex.totals.netSalesPaisa, priorSales + 63500);
   assert.equal(annex.totals.expensesPaisa, 1700);
-  assert.equal(annex.totals.netIncomePaisa, annex.totals.netSalesPaisa - 1700);
+  assert.equal(annex.totals.salesLessExpensesPaisa, annex.totals.netSalesPaisa - 1700);
   assert.equal(annex.totals.grossProfitPaisa, null);
   assert.equal(annex.granularity, "hourly");
   assert.equal(annex.trend.find(({ key }) => key.endsWith("T14")).netSalesPaisa, 35000);
@@ -523,4 +523,74 @@ test("a 481-order export with four columns imports a complete paid history", { t
   assert.equal(daily.unknownOrderTypeCount, 481);
   assert.equal(daily.netSalesPaisa, 9620000);
   assert.deepEqual(daily.payments, { unknown: { orderCount: 481, salesPaisa: 9620000 } });
+});
+
+function groupedDateRow(date, time, sourceNumber, total) {
+  return [date, time, sourceNumber, sourceNumber + "-B", "Old Main", "Latte", "", 1, 100, 0, total,
+    ...Array(8).fill("")].join(",");
+}
+
+test("future sales cannot be confirmed in either CSV format, including times with explicit offsets", async () => {
+  const nextDay = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const farTomorrow = new Date(Date.now() + 172_800_000).toISOString().slice(0, 10);
+  const salesBefore = (await imports("bills")).size;
+  for (const [source, options, expectedInvalidRows] of [
+    [`Time,Customer,Items,Total\n${farTomorrow}T12:00Z,Guest,Latte x1 (Rs. 100),100`, (uploaded) => ({
+      ...uploaded.options, saleDefaults: { ...uploaded.options.saleDefaults, branchId: ids.main },
+    }), 1],
+    [[sales.split("\r\n")[0],
+      groupedDateRow(nextDay, "23:59-12:00", "FUTURE", 200),
+      groupedDateRow(nextDay, "", "FUTURE", 200)].join("\r\n"), saleOptions, 2],
+  ]) {
+    const uploaded = await job(upload("sales", source));
+    const reviewed = await validate(uploaded, options(uploaded));
+    assert.equal(reviewed.status, "failed");
+    assert.equal(reviewed.invalidRows, expectedInvalidRows);
+    assert.match(reviewed.preview.issues.find(({ status }) => status === "error").message, /cannot be dated in the future/);
+    assert.equal((await action(reviewed, "confirm", { confirmed: true, revision: reviewed.revision })).status, 409);
+  }
+  assert.equal((await imports("bills")).size, salesBefore);
+});
+
+test("a timezone offset can move valid historical sales to the next Nepal business day in either CSV format", async () => {
+  const sourceDay = new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
+  const expected = new Date(`${sourceDay}T18:20:00Z`).toISOString();
+  const simple = await job(upload("sales", `Time,Customer,Items,Total\n${sourceDay}T18:20Z,Guest,Latte x1 (Rs. 100),100`));
+  const grouped = await job(upload("sales", [sales.split("\r\n")[0],
+    groupedDateRow(sourceDay, "18:20Z", "OFFSET", 100)].join("\r\n")));
+  for (const reviewed of [
+    await validate(simple, { ...simple.options, saleDefaults: { ...simple.options.saleDefaults, branchId: ids.main } }),
+    await validate(grouped, saleOptions(grouped)),
+  ]) {
+    assert.equal(reviewed.status, "ready");
+    assert.equal(reviewed.preview.rows[0].sale.occurred, expected);
+    assert.equal(reviewed.preview.rows[0].date, date);
+  }
+});
+
+test("finalization rejects an old staged review containing a future sale without changing paid totals", async () => {
+  const csv = `Time,Customer,Items,Total\n${date}T01:59Z,Staged Guest,Latte x1 (Rs. 63),63`;
+  const uploaded = await job(upload("sales", csv));
+  const reviewed = await validate(uploaded, { ...uploaded.options,
+    saleDefaults: { ...uploaded.options.saleDefaults, branchId: ids.main } });
+  assert.equal(reviewed.status, "ready");
+  // Emulate a review created before the cutoff guard, using only synthetic local data.
+  const staged = db.doc(`importJobs/${reviewed.id}/reviews/${reviewed.revision}/importRecords/0`);
+  const rows = JSON.parse((await staged.get()).get("json"));
+  assert.equal(rows.length, 1);
+  rows[0].occurred = new Date(Date.now() + 172_800_000).toISOString();
+  rows[0].date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kathmandu" }).format(new Date(rows[0].occurred));
+  await staged.update({ json: JSON.stringify(rows) });
+  const rollup = aggregate("analyticsDaily", ids.main, rows[0].date);
+  const [billsBefore, ordersBefore, futureBefore] = await Promise.all([imports("bills"), imports("orders"), rollup.get()]);
+  const result = await run(reviewed);
+  assert.equal(result.status, "completed_with_errors");
+  assert.equal(result.failedRows, 1);
+  assert.equal(result.importedRecords, 0);
+  assert.match(result.errors[0].message, /cannot be dated in the future/);
+  assert.equal((await imports("bills")).size, billsBefore.size);
+  assert.equal((await imports("orders")).size, ordersBefore.size);
+  assert.deepEqual((await rollup.get()).data(), futureBefore.data());
+  assert.equal((await db.doc(`bills/import-${rows[0].key}`).get()).exists, false);
+  assert.equal((await job(action(result, "process"))).failedRows, 1);
 });

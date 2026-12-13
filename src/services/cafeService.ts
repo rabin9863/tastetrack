@@ -1,6 +1,6 @@
 import {
   and, collection, doc, getCountFromServer, getDocFromServer, getDocsFromServer,
-  limit, or, query, runTransaction, serverTimestamp, where,
+  limit, onSnapshot, or, query, runTransaction, serverTimestamp, where,
 } from "firebase/firestore";
 import { getPlan, trialDays, type PlanId } from "@/config/plans";
 import {
@@ -83,6 +83,12 @@ export async function readCafe(cafeId: string) {
 
 export async function readSubscription(cafeId: string) {
   return readDocument<Subscription>(await getDocFromServer(doc(db, SUBSCRIPTIONS_COLLECTION, cafeId)));
+}
+
+export function observeSubscription(cafeId: string, receive: (subscription: Subscription | null) => void, fail: (error: Error) => void) {
+  return onSnapshot(doc(db, SUBSCRIPTIONS_COLLECTION, cafeId), { includeMetadataChanges: true }, (snapshot) => {
+    if (!snapshot.metadata.fromCache) receive(readDocument<Subscription>(snapshot));
+  }, fail);
 }
 
 export async function readBranches(cafeId: string, membership?: CafeMembership) {

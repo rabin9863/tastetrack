@@ -397,6 +397,59 @@ test("core workflows fit all requested and narrow viewport widths", async ({ pag
   }
 });
 
+test("mobile and tablet navigation traps focus, closes on Escape, and restores the opener", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 860 });
+  await login(page, accounts.owner.email, "/dashboard");
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const opener = page.getByRole("button", { name: "Open navigation", includeHidden: true });
+  const drawer = page.getByRole("dialog", { name: "Workspace navigation" });
+  const closeButton = drawer.getByRole("button", { name: "Close navigation" });
+  for (const width of [360, 768]) {
+    await page.setViewportSize({ width, height: 860 });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(drawer).toBeVisible();
+    await expect(opener).toHaveAttribute("aria-expanded", "true");
+    await expect(opener).toHaveAttribute("aria-controls", await drawer.getAttribute("id"));
+    await expect(closeButton).toBeFocused();
+    const links = drawer.getByRole("link");
+    await page.keyboard.press("Shift+Tab");
+    await expect(links.last()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(closeButton).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(links.first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(opener).toBeFocused();
+    await expect(opener).toHaveAttribute("aria-expanded", "false");
+  }
+  await opener.click();
+  await expect(drawer).toBeVisible();
+  await closeButton.click();
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await drawer.getByRole("link", { name: "Menu", exact: true }).click();
+  await expect(page).toHaveURL(/\/menu$/);
+  await expect(drawer).toBeHidden();
+});
+
+test("public and subscription plans show implemented features and omit misleading links", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Historical Import Workflow" })).toBeVisible();
+  await expect(page.getByText(/Cafe owners and admins on Growth, Pro and Enterprise can import/)).toBeVisible();
+  await page.goto("/pricing");
+  const enterprise = page.getByRole("main").getByText("Enterprise", { exact: true }).locator("../..");
+  await expect(enterprise.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("main").getByText("Historical CSV import", { exact: true })).toBeVisible();
+  await expect(page.getByText(/standard reports|advanced reports|data export|ambience analytics|forecasting/i)).toHaveCount(0);
+  await login(page, accounts.owner.email, "/subscription");
+  await expect(page.getByRole("heading", { name: "Plan features" })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Historical CSV import", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText(/standard reports|advanced reports|review analytics|forecasting/i)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Cafe Settings" })).toHaveCount(0);
+});
+
 test("disabled profile blocks the API and Starter hides locked navigation", async ({
   browser,
   page,

@@ -121,6 +121,7 @@ export interface ProfitAnalytics extends Aggregate {
   unknownCostUnits: number;
   totalExpensePaisa: number;
   expenseByCategoryPaisa?: Partial<Record<ExpenseCategory, number>>;
+  // Legacy stored field for net sales less recorded expenses.
   estimatedOperatingResultPaisa: number;
 }
 

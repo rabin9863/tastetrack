@@ -30,8 +30,8 @@ const productColumns = [
   { label: "Product", cell: (row: ProductAnalytics) => row.nameSnapshot },
   { label: "Units sold", cell: (row: ProductAnalytics) => integer(row.unitsSold) },
   { label: "Net revenue", cell: (row: ProductAnalytics) => formatPaisa(row.revenuePaisa) },
-  { label: "Estimated cost", cell: (row: ProductAnalytics) => formatPaisa(row.estimatedCostPaisa) },
-  { label: "Estimated gross profit", cell: (row: ProductAnalytics) => formatPaisa(row.estimatedProfitPaisa) },
+  { label: "Estimated cost", cell: (row: ProductAnalytics) => row.unknownCostUnits === 0 ? formatPaisa(row.estimatedCostPaisa) : "Unavailable" },
+  { label: "Estimated gross profit", cell: (row: ProductAnalytics) => row.unknownCostUnits === 0 ? formatPaisa(row.estimatedProfitPaisa) : "Unavailable" },
   { label: "Orders", cell: (row: ProductAnalytics) => integer(row.orderCount) },
   { label: "Average selling price", cell: (row: ProductAnalytics) => formatPaisa(averagePaisa(row.revenuePaisa, row.unitsSold)) },
   { label: "Missing cost units", cell: (row: ProductAnalytics) => integer(row.unknownCostUnits) },
@@ -92,7 +92,7 @@ export function ProductAnalyticsPage() {
     {scope ? <>
       <ReportControls branch={branch} dates={menu ? dates : undefined} />
       {menu && <MenuEngineering key={JSON.stringify([scope, dates.range])} scope={scope} range={dates.range} />}
-      <p className="text-sm text-slate-600">Product aggregates cover lifetime sales for this branch. Estimated profit uses available item costs.</p>
+      <p className="text-sm text-slate-600">Product aggregates cover lifetime sales for this branch. Estimated profit requires costs for all recorded units.</p>
       {state.status === "error" ? <AnalyticsErrorState error={state.error} retry={state.retry} /> :
         <OperationsList {...state} title="Product ranking" columns={productColumns}
           emptyTitle="No product sales recorded." emptyDescription="Paid orders will populate the product ranking." rows={state.data?.rows ?? []} />}
@@ -110,7 +110,7 @@ export function CustomerAnalyticsPage() {
   const loadTotals = useCallback(() => scope && user
     ? postSale<CustomerAnalyticsSummary & { rows: CustomerRank[] }>(user, "/api/analytics/summary", { ...scope, kind: "customers" })
     : Promise.resolve(null), [scope, user]);
-  const loadOrders = useCallback(async () => scope ? sumSales(await readDailySales(scope, dates.range)) : null, [dates.range, scope]);
+  const loadOrders = useCallback(async () => scope && user ? sumSales(await readDailySales(user, scope, dates.range)) : null, [dates.range, scope, user]);
   const totals = useWorkspaceRead(loadTotals);
   const orders = useWorkspaceRead(loadOrders);
   const ranking = [...(totals.data?.rows ?? [])].sort((a, b) => sort === "recent"

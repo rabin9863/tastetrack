@@ -18,11 +18,7 @@ const routeFeatures: Readonly<Record<string, PlanFeature>> = {
   "/analytics/profit": "profitAnalytics",
   "/analytics/inventory": "inventoryAnalytics",
   "/analytics/staff": "staffAnalytics",
-  "/analytics/reviews": "reviewAnalytics",
-  "/analytics/ambience": "ambienceAnalytics",
-  "/analytics/forecasting": "forecasting",
   "/data-import": "historicalImport",
-  "/reports": "reports",
 };
 
 export function getRouteFeature(path: string) {

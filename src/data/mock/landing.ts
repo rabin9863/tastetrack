@@ -10,150 +10,32 @@ export const intelligenceAreas = [
   {
     title: "Sales Intelligence",
     description:
-      "Understand revenue patterns, sales trends, busy days, busy hours, average order behaviour, branch performance and payment patterns.",
+      "Understand revenue patterns, sales trends, busy hours, average order value, branch performance and recorded payment methods.",
   },
   {
     title: "Customer Intelligence",
     description:
-      "Understand new customers, returning customers, spending behaviour, visit frequency, retention, segments and lifetime patterns.",
+      "Explore customer spending, repeat visits, favorite items and RFM segments on eligible plans.",
   },
   {
     title: "Product Intelligence",
     description:
-      "Understand best-selling items, slow-moving menu items, product revenue, estimated profitability, product trends and menu performance.",
+      "Rank best-selling items and explore selling prices, estimated costs and contribution margins.",
   },
   {
     title: "Operational Intelligence",
     description:
-      "Understand inventory movement, expenses, staff activity, reviews, ambience information and operational trends.",
+      "Track inventory movements, recorded expenses and staff sales activity.",
   },
 ];
 
 export const analyticsCoverage = [
-  {
-    title: "Sales Analytics",
-    items: [
-      "Gross sales",
-      "Net sales",
-      "Number of orders",
-      "Average order value",
-      "Hourly sales",
-      "Daily sales",
-      "Weekly trends",
-      "Monthly trends",
-      "Sales growth",
-      "Branch comparison",
-      "Payment-method breakdown",
-      "Discount analysis",
-    ],
-  },
-  {
-    title: "Customer Analytics",
-    items: [
-      "Total customers",
-      "New customers",
-      "Returning customers",
-      "Visit frequency",
-      "Average customer spend",
-      "Customer purchase history",
-      "Favourite menu items",
-      "Customer segmentation",
-      "Retention",
-      "Customer lifetime value",
-      "RFM analysis",
-    ],
-  },
-  {
-    title: "Product Analytics",
-    items: [
-      "Product sales",
-      "Units sold",
-      "Product revenue",
-      "Estimated cost",
-      "Estimated profit",
-      "Margin",
-      "Popularity",
-      "Menu engineering",
-      "Product trends",
-      "Customer and product relationships",
-    ],
-  },
-  {
-    title: "Profit Analytics",
-    items: [
-      "Revenue",
-      "Expenses",
-      "Estimated profit",
-      "Profit margin",
-      "Cost trends",
-      "Expense categories",
-      "Revenue vs expense",
-      "Product profitability",
-    ],
-  },
-  {
-    title: "Inventory Analytics",
-    items: [
-      "Stock inflow",
-      "Stock outflow",
-      "Stock consumption",
-      "Sell-through",
-      "Stock turnover",
-      "Slow-moving inventory",
-      "Fast-moving inventory",
-      "Wastage",
-      "Low-stock indicators",
-      "Estimated stock-out timing",
-    ],
-  },
-  {
-    title: "Review Analytics",
-    items: [
-      "Review count",
-      "Sentiment",
-      "Positive, neutral and negative distribution",
-      "Recurring feedback topics",
-      "Food feedback",
-      "Staff and service feedback",
-      "Waiting-time feedback",
-      "Pricing feedback",
-      "Ambience feedback",
-      "Review trends",
-    ],
-  },
-  {
-    title: "Staff Analytics",
-    items: [
-      "Orders handled",
-      "Sales processed",
-      "Customers served",
-      "Average order handled",
-      "Discounts processed",
-      "Cancellations",
-      "Operational activity patterns",
-    ],
-  },
-  {
-    title: "Ambience Analytics",
-    items: [
-      "Music",
-      "Lighting",
-      "Seating",
-      "Occupancy",
-      "Customer engagement",
-      "Spending relationships",
-    ],
-  },
-  {
-    title: "Forecasting",
-    badge: "Planned Advanced Analytics",
-    items: [
-      "Sales forecasting",
-      "Expected order volume",
-      "Expected peak periods",
-      "Inventory demand estimation",
-    ],
-  },
+  { title: "Sales Analytics", items: ["Net sales and order value", "Time and branch filters", "Payment and order type breakdowns", "Discounts"] },
+  { title: "Customer Analytics", items: ["Lifetime spend and visits", "Returning customers", "Recent favorite items", "RFM segmentation on Pro and Enterprise"] },
+  { title: "Product Analytics", items: ["Units sold and product revenue", "Cost coverage", "Menu Engineering on Pro and Enterprise"] },
+  { title: "Profit Analytics", items: ["Recorded expenses", "Estimated food cost and gross profit when costs are complete", "Net sales less recorded expenses"] },
+  { title: "Inventory Analytics", items: ["Purchases and usage", "Stock adjustments", "Recorded waste costs"] },
+  { title: "Staff Analytics", items: ["Orders handled", "Sales processed", "Average order value", "Discounts and order types"] },
 ];
 
 export const howTasteTrackWorks = [
@@ -177,13 +59,7 @@ export const howTasteTrackWorks = [
   },
 ];
 
-export const migrationSources = [
-  "Previous POS software",
-  "Spreadsheets",
-  "Exported sales reports",
-  "Customer records",
-  "Inventory files",
-];
+export const migrationSources = ["Sales", "Customer contacts", "Expenses", "Inventory movements"];
 
 export const migrationWorkflow = [
   "Upload",

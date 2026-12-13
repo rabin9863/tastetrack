@@ -17,7 +17,7 @@ import { readDailySales, readExpenseAnalytics, readHourlySales, readInventoryRan
 import { postSale } from "@/services/sales";
 import { unknownSaleClassification } from "@/types/sales";
 import type { MenuEngineeringReport, RfmReport } from "@/utils/advancedAnalytics";
-import { costCoverage } from "@/utils/menuCost";
+import { incompleteCostMessage } from "@/utils/financialReconciliation";
 import { comparisonText, formatAnalyticsDate, formatAnalyticsRange, formatPaisa, hourlyTrend, integerLabel, sumSales } from "@/utils/analyticsView";
 
 export function BusinessInsightsReport() {
@@ -34,14 +34,14 @@ export function BusinessInsightsReport() {
   const profitAccess = canReadAnalytics("profit", role, plan, active);
   const inventoryAccess = canReadAnalytics("inventory", role, plan, active);
   const read = useCallback(async () => {
-    if (!scope) return null;
-    const salesRows = await readDailySales(scope, range);
+    if (!scope || !user) return null;
+    const salesRows = await readDailySales(user, scope, range);
     const totals = sumSales(salesRows);
     const latestDay = salesRows.find(({ orderCount }) => orderCount > 0)?.businessDate;
     const responses = await Promise.allSettled([
-      latestDay ? readHourlySales(scope, latestDay) : Promise.resolve([]),
+      latestDay ? readHourlySales(user, scope, latestDay) : Promise.resolve([]),
       scope.branchId && productAccess ? listAnalytics("products", scope, null, { pageSize: 1 }).then(({ rows }) => rows) : Promise.resolve([]),
-      profitAccess ? readProfitPeriod(scope, range) : Promise.resolve([]),
+      profitAccess ? readProfitPeriod(user, scope, range) : Promise.resolve(null),
       scope.branchId && inventoryAccess ? readInventoryRanking(scope, null, true, 1).then(({ rows }) => rows) : Promise.resolve([]),
       scope.branchId && menu && user ? postSale<MenuEngineeringReport>(user, "/api/analytics/advanced", { ...scope, ...range, kind: "menu" }) : Promise.resolve(null),
       scope.branchId && rfm && user ? postSale<RfmReport>(user, "/api/analytics/advanced", { ...scope, kind: "rfm" }) : Promise.resolve(null),
@@ -84,12 +84,13 @@ export function BusinessInsightsReport() {
       label: "Product ranking", headline: `${bestProduct.nameSnapshot} leads recorded lifetime unit sales.`,
       detail: `${integerLabel.format(bestProduct.unitsSold)} units · ${branch.label}`, icon: Coffee,
     });
-    if (profit.status === "fulfilled" && profit.value.length) {
-      const unknown = profit.value.reduce((sum, row) => sum + row.unknownCostUnits, 0);
-      const coverage = costCoverage(info.totals.itemQuantity, unknown);
-      if (coverage != null && coverage < 100) cards.push({
-        label: "Cost coverage", headline: `${coverage.toFixed(1)}% of sold units have recorded costs.`,
-        detail: `${integerLabel.format(unknown)} units are missing costs · ${formatAnalyticsRange(range)}`, icon: ReceiptText,
+    if (profit.status === "fulfilled" && profit.value) {
+      const { status, coverage } = profit.value.cost;
+      const issue = incompleteCostMessage(status);
+      if (issue) cards.push({
+        label: "Cost coverage",
+        headline: coverage === null ? issue : `${coverage.toFixed(1)}% of sold units have recorded costs.`,
+        detail: `Estimated gross profit is unavailable · ${formatAnalyticsRange(range)}`, icon: ReceiptText,
       });
     }
     if (expenses.status === "fulfilled" && expenses.value && previous) {

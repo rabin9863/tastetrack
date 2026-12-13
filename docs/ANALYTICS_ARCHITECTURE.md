@@ -16,7 +16,7 @@ Every document has a `cafeId` and `branchId`. IDs are deterministic, length-pref
 | `analyticsCustomers` | Canonical customer ID | Branch-level recency, orders, visits, spend, discounts and order types for linked customers |
 | `analyticsStaff` | Staff profile ID | Checkout actor attribution, orders, revenue, quantities, discounts, order types, and first and last sale |
 | `analyticsInventory` | Inventory item ID | Lifetime purchase, usage, waste, adjustment and restoration quantities, known purchase and waste costs, and missing cost quantities |
-| `analyticsProfit` | `periodType` and `periodKey` | Daily or monthly revenue, estimated food cost, estimated gross profit, expense categories, and the operating estimate |
+| `analyticsProfit` | `periodType` and `periodKey` | Daily or monthly revenue, estimated food cost, estimated gross profit, expense categories, and the legacy net-sales-less-expenses field |
 | `analyticsEvents` | Cafe, event kind, and mutation ID | Server-only markers for checkout and expense mutations |
 
 Analytics uses Asia/Kathmandu for sale date, month, hour, and weekday. A sale uses the recorded payment time written on the bill. Open time and order numbering can fall on an earlier day. Expenses use their selected Nepal expense date. A cafe-wide expense has a null branch. Future cafe-wide summaries sum branch period records and include the null-branch expense bucket once. RFM uses a selected branch and the canonical paid-visit aggregate.
@@ -31,7 +31,9 @@ Sales use the completed line snapshots. A proportional allocation in integer pai
 
 Operational records retain their existing NPR fields. Derived monetary fields explicitly end in `Paisa` and store integer hundredths of an NPR. Inventory quantities end in `Milli` and represent thousandths of the configured unit. Average order value, average selling price, penetration, and margin are computed from totals and counts at read time.
 
-Estimated gross profit is net revenue less the recorded estimated food cost. Missing cost units are counted separately, so readers can disclose partial cost coverage. Estimated operating result is net sales less recorded expenses. It is an operational estimate. Keeping these two formulas separate avoids implicitly counting ingredient costs twice.
+**Net sales less recorded expenses** subtracts the recorded expense ledger from paid net sales. **Estimated gross profit** subtracts estimated food cost from paid net sales. Inventory purchases appear separately in Inventory Analytics. Combining all three cost sources in one subtraction could count ingredient spending twice, depending on how the cafe recorded its expenses.
+
+Overview, Profit and Business Insights use the same reconciliation. Every sales branch-day must match a cost branch-day at the same net revenue. Expense-only rows may exist with zero sales and cost measures. Coverage is priced sold units divided by all sold units. Food cost, gross profit and gross margin require complete, reconciled coverage. A recorded zero cost counts as priced. Partial or entirely unpriced snapshots show coverage and an explanation. Missing or mismatched rollups leave coverage and cost metrics unavailable. An empty sales period has no cost coverage percentage.
 
 ## Expenses and inventory
 
@@ -41,7 +43,7 @@ Inventory updates share the same Admin SDK transaction as the movement and branc
 
 ## Reads, permissions and cost
 
-The standard list service pages at most 20 records plus one look-ahead. Analytics reads scoped aggregates without scanning orders, expenses, or inventory movements. The customer cohort and Menu Engineering use separate bounded server reads. Composite indexes support the scope and sort fields. Single-field indexes are exempted on aggregate and event documents to reduce write fan-out. [Firestore index exemptions](https://firebase.google.com/docs/firestore/query-data/index-overview)
+The standard list service pages at most 20 records plus one look-ahead. Sales period reads use authorized range queries. The period endpoint accepts up to 93 days, queries one day for hourly sales and caps each rollup query at 3,000 returned rows. It requests a shorter range or one branch when that cap would be exceeded. Overview accepts up to 366 custom dates and has separate product and customer highlight bounds. The customer cohort and Menu Engineering also use separate bounded server reads. [Subscription history policy](SUBSCRIPTION_ARCHITECTURE.md#analytics-history) · [Firestore index exemptions](https://firebase.google.com/docs/firestore/query-data/index-overview)
 
 Checkout uses point reads for the current period documents and first/last timestamps on applicable entities. It adds six fixed analytics writes, two per distinct product for lifetime and day-level sales, one per deducted ingredient, and up to two for customer and staff attribution. Direct client writes to rollups, expenses, and stock movements are blocked. Cafe owner/admin reads require the applicable plan feature. Profit remains owner-only, matching existing role permissions. Staff, customers, and platform admins have no tenant analytics grant.
 
@@ -61,11 +63,11 @@ Run Auth and Firestore emulators with project `demo-tastetrack` and a Next.js se
 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node --test --test-concurrency=1 tests/*.test.mjs
 ```
 
-Coordinate app and rules deployment so the server write endpoints replace the previous browser mutations at cutover. Deploy the Firestore rules and indexes to the intended project, wait for the indexes to become ready, and verify checkout, expense, and movement writes from the deployed app. Historical backfill is a separate operation.
+Coordinate application and rules changes so older browser sessions reload to the application with the authorized period endpoint when direct rollup reads close. Use a rollback artifact that supports that endpoint once the new rules are active. Existing composite indexes support the phased analytics queries. Historical backfill is a separate operation.
 
 ## Dashboard reads
 
-Overview shows Nepal business-day values and compares them with yesterday. The trend defaults to seven dates. Sales and profit compare equivalent preceding ranges. Month-to-date uses the same elapsed dates from the previous month. A complete previous month uses the full prior calendar month. Users can select up to 93 custom dates within the plan’s history. Hourly sales read one date at a time, starting with the latest day with recorded sales in the selected range.
+Overview opens on the current Nepal business day and compares with yesterday. Sales and profit compare equivalent preceding ranges. Month-to-date uses the same elapsed dates from the previous month. A complete previous month uses the full prior calendar month. Sales and Profit Analytics accept up to 93 custom dates within the plan’s history. Hourly sales start with the latest day with recorded sales in the selected range.
 
 All branches is available to owners and cafe admins with a multi-branch plan. Scoped date queries sum every branch aggregate within the cafe. The all-branch profit view includes records with a null branch for cafe-wide expenses exactly once. Single-branch views filter by the selected branch.
 

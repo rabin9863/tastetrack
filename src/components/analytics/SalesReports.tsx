@@ -70,7 +70,8 @@ function HourlySales({ scope, trend }: { scope: AnalyticsReadScope; trend: Retur
 }
 
 function HourlyChart({ cafeId, branchId, day }: AnalyticsReadScope & { day: string }) {
-  const read = useCallback(() => readHourlySales({ cafeId, branchId }, day), [branchId, cafeId, day]);
+  const { user } = useAuth();
+  const read = useCallback(() => user ? readHourlySales(user, { cafeId, branchId }, day) : Promise.resolve([]), [branchId, cafeId, day, user]);
   const state = useWorkspaceRead(read);
   if (state.status === "loading") return <AnalyticsLoading label="Loading hourly sales" />;
   if (state.status === "error") return <AnalyticsErrorState error={state.error} retry={state.retry} />;
@@ -91,7 +92,7 @@ export function BusinessOverview() {
       actions={allowed && <Link href="/analytics/sales" className={buttonStyles({ variant: "outline" })}>Sales analytics <ArrowUpRight size={16} /></Link>} />
     {workspace?.activeCafe.status === "pending" && <p className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">This cafe is pending review by the platform team.</p>}
     {!allowed ? <AnalyticsLocked /> : workspace && <>
-      <BusinessPerformance key={`${workspace.activeCafe.id}-${user?.uid}`} cafeId={workspace.activeCafe.id} />
+      <BusinessPerformance key={`${workspace.activeCafe.id}-${user?.uid}-${workspace.plan?.id}`} cafeId={workspace.activeCafe.id} />
       <Link href="/business-insights" className={buttonStyles({ variant: "outline" })}>
         <ChartNoAxesCombined size={16} /> Business insights <ArrowUpRight size={14} />
       </Link>
@@ -107,15 +108,16 @@ export function BusinessOverview() {
 }
 
 export function SalesAnalyticsPage() {
+  const { user } = useAuth();
   const branch = useAnalyticsBranch();
   const dates = useAnalyticsDates();
   const { scope } = branch;
   const { range, previous } = dates;
   const read = useCallback(async () => {
-    if (!scope) return null;
-    const [rows, before] = await Promise.all([readDailySales(scope, range), previous ? readSalesTotalsPeriod(scope, previous) : []]);
+    if (!scope || !user) return null;
+    const [rows, before] = await Promise.all([readDailySales(user, scope, range), previous ? readSalesTotalsPeriod(user, scope, previous) : []]);
     return { totals: sumSales(rows), prior: before.length ? sumSales(before) : null, trend: dailyTrend(rows, range) };
-  }, [previous, range, scope]);
+  }, [previous, range, scope, user]);
   const state = useWorkspaceRead(read);
   const totals = state.data?.totals;
   const prior = state.data?.prior ?? null;

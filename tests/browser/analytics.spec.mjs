@@ -1,3 +1,4 @@
+import { costRollup } from "../helpers/financial-fixtures.mjs";
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { initializeApp as initializeAdminApp, deleteApp as deleteAdminApp } from "firebase-admin/app";
@@ -53,8 +54,9 @@ function sales(branchId, businessDate, grossSalesPaisa, netSalesPaisa, orderCoun
 }
 
 function profit(branchId, periodKey, revenuePaisa, estimatedFoodCostPaisa, totalExpensePaisa) {
-  return { cafeId: ids.cafe, branchId, periodType: "daily", periodKey, revenuePaisa, estimatedFoodCostPaisa,
-    estimatedGrossProfitPaisa: revenuePaisa - estimatedFoodCostPaisa, totalExpensePaisa, unknownCostUnits: branchId === ids.annex ? 1 : 0,
+  return { cafeId: ids.cafe, periodType: "daily",
+    ...costRollup(branchId, periodKey, revenuePaisa, estimatedFoodCostPaisa, branchId === ids.annex ? 1 : 0),
+    estimatedGrossProfitPaisa: revenuePaisa - estimatedFoodCostPaisa, totalExpensePaisa,
     estimatedOperatingResultPaisa: revenuePaisa - totalExpensePaisa, expenseByCategoryPaisa: { rent: totalExpensePaisa }, updatedAt: now };
 }
 
@@ -141,19 +143,20 @@ test("overview compares all five KPIs by period, scopes expenses, and handles em
   const trend = page.getByRole("region", { name: "Financial trend", exact: true });
   await expect(branch).toHaveValue("");
   await expect(metric(performance, "Net sales")).toContainText("NPR 1,700");
-  await expect(metric(performance, "Total expenses")).toContainText("NPR 460");
-  await expect(metric(performance, "Net income")).toContainText("NPR 1,240");
+  await expect(metric(performance, "Recorded expenses")).toContainText("NPR 460");
+  await expect(metric(performance, "Net sales less recorded expenses")).toContainText("NPR 1,240");
   await expect(metric(performance, "Average order value")).toContainText("NPR 242.86");
   await expect(metric(performance, "Orders")).toContainText("7");
-  await expect(performance.getByText("Gross profit", { exact: true })).toHaveCount(0);
+  await expect(performance.getByText("Estimated gross profit", { exact: true })).toHaveCount(0);
+  await expect(performance.getByText(/Some sold units have no cost estimate/)).toBeVisible();
   await expect(trend).toContainText("hourly sales coverage is incomplete");
   await branch.selectOption(ids.main);
   await expect(metric(performance, "Net sales")).toContainText("NPR 1,250");
   await expect(metric(performance, "Net sales")).toContainText("Previous NPR 1,000");
   await expect(metric(performance, "Net sales")).toContainText("Change +NPR 250 (+25.0%)");
-  await expect(metric(performance, "Total expenses")).toContainText("Change +NPR 90 (+90.0%)");
-  await expect(metric(performance, "Gross profit")).toContainText("NPR 750");
-  await expect(metric(performance, "COGS")).toContainText("NPR 500");
+  await expect(metric(performance, "Recorded expenses")).toContainText("Change +NPR 90 (+90.0%)");
+  await expect(metric(performance, "Estimated gross profit")).toContainText("NPR 750");
+  await expect(metric(performance, "Estimated food cost")).toContainText("NPR 500");
   await expect(metric(performance, "Average order value")).toContainText("NPR 250");
   await period.selectOption("last-7-days");
   await trend.getByText("View chart data").click();
@@ -235,7 +238,7 @@ test("profit sums a cafe-wide expense once, and staff and stock tables show real
   await expect(metric(page.locator("main"), "Recorded expenses")).toContainText("NPR 190");
   await page.getByLabel("Analytics branch").selectOption("all");
   await expect(metric(page.locator("main"), "Recorded expenses")).toContainText("NPR 460");
-  await expect(metric(page.locator("main"), "Net income")).toContainText("NPR 1,240");
+  await expect(metric(page.locator("main"), "Net sales less recorded expenses")).toContainText("NPR 1,240");
   await page.getByText("About profit estimates").click();
   await expect(page.getByText("1 sold unit has no cost estimate.")).toBeVisible();
   await page.getByLabel("Analytics branch").selectOption("current");
@@ -293,5 +296,23 @@ test("another cafe cannot read analytics documents or the aggregate summary endp
   } finally {
     await terminate(firestore);
     await deleteApp(client);
+  }
+});
+
+test("an open analytics workspace applies a subscription downgrade and hides the previous profit view", async ({ page }) => {
+  const subscription = db.doc(`subscriptions/${ids.cafe}`);
+  try {
+    await login(page, "/analytics/profit");
+    await page.getByLabel("Date range").selectOption("today");
+    await expect(metric(page.locator("main"), "Estimated gross profit")).toContainText("NPR 750");
+    await subscription.update({ planId: "starter" });
+    await expect(page.getByRole("heading", { name: "Profit analytics is locked" })).toBeVisible();
+    await expect(metric(page.locator("main"), "Estimated gross profit")).toHaveCount(0);
+    await page.goto("/analytics/sales");
+    await page.getByLabel("Date range").selectOption("custom");
+    await expect(page.getByLabel("Start date")).toHaveAttribute("min", /\d{4}-\d{2}-\d{2}/);
+    await expect(page.getByRole("link", { name: "Profit Analytics" })).toHaveCount(0);
+  } finally {
+    await subscription.update({ planId: "growth" });
   }
 });

@@ -100,7 +100,7 @@ test("Recipe editor, profit coverage, RFM filter and detail, and menu quadrants 
   expect((await canonicalStats.get()).get("totalOrders")).toBe(1);
   await page.goto("/analytics/profit");
   await page.getByLabel("Date range").selectOption("today");
-  await expect(page.getByText("Estimated profit may be overstated because cost data is incomplete.")).toBeVisible();
+  await expect(page.getByText("Some sold units have no cost estimate. Estimated gross profit is unavailable.")).toBeVisible();
   await expect(page.getByText("75.0%", { exact: true })).toBeVisible();
 
   await page.goto("/analytics/customers");

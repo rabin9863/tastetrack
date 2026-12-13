@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MobileNavigation } from "@/components/layout/MobileNavigation";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -16,6 +16,8 @@ interface DashboardShellProps {
 
 export function DashboardShell({ role, children, demo = false }: DashboardShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavId = useId();
+  const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
   const [signOutError, setSignOutError] = useState(false);
   const router = useRouter();
   const { isAuthenticated, signOut } = useAuth();
@@ -34,15 +36,18 @@ export function DashboardShell({ role, children, demo = false }: DashboardShellP
     <div className="workspace-dashboard flex min-h-screen bg-slate-50">
       <Sidebar role={role} demo={demo} />
       <MobileNavigation
+        id={mobileNavId}
         open={mobileNavOpen}
         role={role}
         demo={demo}
-        onClose={() => setMobileNavOpen(false)}
+        onClose={closeMobileNav}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
           role={role}
           demo={demo}
+          mobileNavId={mobileNavId}
+          mobileNavOpen={mobileNavOpen}
           onMenuClick={() => setMobileNavOpen(true)}
           onSignOut={!demo && isAuthenticated ? handleSignOut : undefined}
         />

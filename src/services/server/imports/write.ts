@@ -11,6 +11,7 @@ import { duplicatePhoneMessage, initialCustomer, initializePhoneLookup, readPhon
 import { customerSaleSummary } from "@/services/server/customerSaleSummary";
 import { SalesRequestError } from "@/services/server/salesAccess";
 import type { Customer } from "@/types/coreDomain";
+import { historicalSaleTimeIssue } from "@/utils/historicalSaleDate";
 import { digest } from "./csv";
 import type { ImportRecord } from "./normalize";
 
@@ -49,6 +50,11 @@ export async function writeImportRecord(
       transaction.create(ref, marked[0].data()!);
     }
     return "skipped";
+  }
+
+  if (record.kind === "sales") {
+    const timeIssue = historicalSaleTimeIssue(record.occurred, new Date());
+    if (timeIssue) throw new SalesRequestError(timeIssue, 409);
   }
 
   const timestamp = FieldValue.serverTimestamp();

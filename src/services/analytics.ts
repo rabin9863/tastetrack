@@ -7,33 +7,24 @@ import type { UserRole } from "@/types";
 import type { AnalyticsRecords, AnalyticsScope } from "@/types/analytics";
 import { divideRounded } from "@/utils/saleMath";
 
-const sortFields = {
-  daily: "businessDate", monthly: "businessMonth", hourly: "hourKey", products: "unitsSold",
-  customers: "totalSpentPaisa", staff: "orderCount", inventory: "lastMovementAt", profit: "periodKey",
-} as const satisfies Record<AnalyticsKind, string>;
+const sortFields = { products: "unitsSold", staff: "orderCount", inventory: "lastMovementAt" } as const;
 
 export type AnalyticsReadScope = Omit<AnalyticsScope, "branchId"> & { branchId?: AnalyticsScope["branchId"] };
-type ReadPeriod = { from?: string; through?: string; periodType?: "daily" | "monthly";
-  sort?: "recent" | "waste"; pageSize?: number };
+type RankingOptions = { sort?: "waste"; pageSize?: number };
 
 export function canReadAnalytics(kind: AnalyticsKind, role: UserRole | null, plan: SubscriptionPlan | null, active: boolean) {
   return active && hasPermission(role, analyticsPermissions[kind]) && hasPlanFeature(plan, analyticsFeatures[kind]);
 }
 
-export function listAnalytics<Kind extends AnalyticsKind>(
-  kind: Kind, scope: AnalyticsReadScope, cursor: CoreCursor | null = null, period: ReadPeriod = {},
+export function listAnalytics<Kind extends keyof typeof sortFields>(
+  kind: Kind, scope: AnalyticsReadScope, cursor: CoreCursor | null = null, options: RankingOptions = {},
 ) {
-  const sort = kind === "customers" && period.sort === "recent" ? "lastVisitAt"
-    : kind === "inventory" && period.sort === "waste" ? "wasteCostPaisa" : sortFields[kind];
-  const range = kind === "daily" || kind === "monthly" || kind === "hourly" || kind === "profit";
+  const waste = kind === "inventory" && options.sort === "waste";
   return listCoreRecords<AnalyticsRecords[Kind]>(analyticsCollections[kind], scope.cafeId, cursor, [
     ...(scope.branchId !== undefined ? [where("branchId", "==", scope.branchId)] : []),
-    ...(kind === "inventory" && period.sort === "waste" ? [where("wasteCostPaisa", ">", 0)] : []),
-    ...(kind === "profit" ? [where("periodType", "==", period.periodType ?? "daily")] : []),
-    ...(range && period.from ? [where(sort, ">=", period.from)] : []),
-    ...(range && period.through ? [where(sort, "<=", period.through)] : []),
-    orderBy(sort, "desc"),
-  ], period.pageSize);
+    ...(waste ? [where("wasteCostPaisa", ">", 0)] : []),
+    orderBy(waste ? "wasteCostPaisa" : sortFields[kind], "desc"),
+  ], options.pageSize);
 }
 
 export function averagePaisa(totalPaisa: number, count: number) {

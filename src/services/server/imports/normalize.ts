@@ -28,6 +28,7 @@ import type {
 } from "@/types/sales";
 import { historicalOrderTypes, historicalPaymentMethods } from "@/types/sales";
 import { SalesRequestError } from "@/services/server/salesAccess";
+import { historicalSaleTimeIssue } from "@/utils/historicalSaleDate";
 import { nepalBusinessPeriod, nepalStartOfDay } from "@/utils/nepalDate";
 import { normalizeNepalPhoneNumber } from "@/utils/phone";
 import {
@@ -576,6 +577,7 @@ export function normalizeRows(input: {
   const { cafeId, type, target, fileHash, headers, rows, options, refs } =
     input;
   const simple = simpleSalesColumns(type, headers);
+  const now = new Date();
   const overrides = {
     branch: aliasLinks(
       options.mapping.branch === undefined ? "" : options.aliases.branch,
@@ -713,6 +715,8 @@ export function normalizeRows(input: {
         const paymentMethod = sourceClassification(row, get("payment"), "payment method", knownPaymentFor) ?? fallbackPayment;
         const orderType = sourceClassification(row, get("orderType"), "order type", orderTypeFor) ?? fallbackOrderType;
         const { date, occurred } = simpleSaleTime(row.cells[simple.time], options.dateFormat);
+        const timeIssue = historicalSaleTimeIssue(occurred, now);
+        if (timeIssue) throw new SalesRequestError(timeIssue);
         const contact = simpleSaleContact(row.cells[simple.customer]);
         if (contact.name) requiredText(contact.name, "Customer name");
         const rawItems = row.cells[simple.items].split("|");
@@ -1052,6 +1056,9 @@ export function normalizeRows(input: {
         lines.map(({ saleDate, time }) => (time ? saleDate.occurred : null)),
         "transaction time",
       );
+      const occurred = time ?? first.saleDate.occurred;
+      const timeIssue = historicalSaleTimeIssue(occurred, now);
+      if (timeIssue) throw new SalesRequestError(timeIssue);
       const items = lines.map(({ item }) => item);
       const maximumCost = items.reduce(
         (sum, item) =>
@@ -1131,7 +1138,7 @@ export function normalizeRows(input: {
           ),
           branchId: first.branchId,
           date,
-          occurred: time ?? first.saleDate.occurred,
+          occurred,
           row: first.row.row,
           rowCount: lines.length,
           sourceRows: lines.map(({ row }) => row.row),

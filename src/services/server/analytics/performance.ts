@@ -4,14 +4,16 @@ import { hasPlanFeature } from "@/config/plans";
 import { hasPermission } from "@/config/roles";
 import { BILLS_COLLECTION, CUSTOMERS_COLLECTION } from "@/constants/firestore";
 import { authorizePerformanceRead, salesId, SalesRequestError } from "@/services/server/salesAccess";
-import type { DailyAnalytics, HourlyAnalytics, ProfitAnalytics, SalesTotals } from "@/types/analytics";
+import type { DailyAnalytics, HourlyAnalytics, SalesTotals } from "@/types/analytics";
 import type { BusinessPerformanceReport, PerformancePoint, PerformanceTotals } from "@/types/businessPerformance";
 import { historyStart, shiftAnalyticsDay, sumSales, type AnalyticsRange } from "@/utils/analyticsView";
 import { performanceGranularity, performancePeriods, performancePresets, performanceWeekStart, validatePerformanceRange,
   type PerformanceGranularity, type PerformancePreset } from "@/utils/businessPerformance";
+import { reconcileSaleCosts, type CostReconciliation, type CostRollup } from "@/utils/financialReconciliation";
 import { nepalBusinessPeriod, nepalDateInput, nepalStartOfDay } from "@/utils/nepalDate";
 import { nprToPaisa } from "@/utils/saleMath";
 import { expenseLedger, expenseLedgerTotal } from "./expenseLedger";
+import { analyticsDateQuery, dailyCostQuery } from "./periods";
 
 const productDayLimit = 6_000;
 const customerBillLimit = 1_000;
@@ -19,10 +21,6 @@ const customerBillLimit = 1_000;
 function scope(db: Firestore, collection: string, cafeId: string, branch: string | null) {
   const query = db.collection(collection).where("cafeId", "==", cafeId);
   return branch ? query.where("branchId", "==", branch) : query;
-}
-
-function dateQuery(query: FirebaseFirestore.Query, field: string, range: AnalyticsRange, ascending = false) {
-  return query.where(field, ">=", range.from).where(field, "<=", range.through).orderBy(field, ascending ? "asc" : "desc");
 }
 
 function timestampQuery(query: FirebaseFirestore.Query, field: string, range: AnalyticsRange, ascending = false) {
@@ -42,26 +40,11 @@ function highest(map: Map<string, number>) {
   return result;
 }
 
-function costCoverage(sales: DailyAnalytics[], profit: ProfitAnalytics[]) {
-  const key = (branch: string | null, date: string) => JSON.stringify([branch, date]);
-  const byDay = new Map(profit.map((row) => [key(row.branchId, row.periodKey), row]));
-  const paid = sales.filter(({ orderCount }) => orderCount > 0);
-  if (!paid.length) return null;
-  let total = 0;
-  for (const sale of paid) {
-    const cost = byDay.get(key(sale.branchId, sale.businessDate));
-    if (!cost || cost.revenuePaisa !== sale.netSalesPaisa || cost.unknownCostUnits !== 0
-      || !Number.isSafeInteger(cost.estimatedFoodCostPaisa) || cost.estimatedFoodCostPaisa < 0 || !sale.itemQuantity) return null;
-    total += cost.estimatedFoodCostPaisa;
-  }
-  return total;
-}
-
-function metrics(sales: SalesTotals, expensesPaisa: number, cost: number | null): PerformanceTotals {
+function metrics(sales: SalesTotals, expensesPaisa: number, cost: CostReconciliation | null): PerformanceTotals {
   return {
-    netSalesPaisa: sales.netSalesPaisa, expensesPaisa, netIncomePaisa: sales.netSalesPaisa - expensesPaisa,
+    netSalesPaisa: sales.netSalesPaisa, expensesPaisa, salesLessExpensesPaisa: sales.netSalesPaisa - expensesPaisa,
     orders: sales.orderCount, averageOrderPaisa: sales.orderCount ? Math.round(sales.netSalesPaisa / sales.orderCount) : 0,
-    cogsPaisa: cost, grossProfitPaisa: cost === null ? null : sales.netSalesPaisa - cost,
+    foodCostPaisa: cost?.foodCostPaisa ?? null, grossProfitPaisa: cost?.grossProfitPaisa ?? null,
   };
 }
 
@@ -123,10 +106,10 @@ function financialTrend(range: AnalyticsRange, granularity: PerformanceGranulari
   hourly: Map<string, number>, expenseDays: Map<string, number>, expenseHours: Map<string, number>) {
   const points = new Map<string, PerformancePoint>();
   function add(key: string, netSalesPaisa: number, expensesPaisa: number) {
-    const point = points.get(key) ?? { key, netSalesPaisa: 0, expensesPaisa: 0, netIncomePaisa: 0 };
+    const point = points.get(key) ?? { key, netSalesPaisa: 0, expensesPaisa: 0, salesLessExpensesPaisa: 0 };
     point.netSalesPaisa += netSalesPaisa;
     point.expensesPaisa += expensesPaisa;
-    point.netIncomePaisa = point.netSalesPaisa - point.expensesPaisa;
+    point.salesLessExpensesPaisa = point.netSalesPaisa - point.expensesPaisa;
     points.set(key, point);
   }
   for (let date = range.from; date <= range.through; date = shiftAnalyticsDay(date, 1)) {
@@ -170,14 +153,13 @@ export async function readBusinessPerformance(db: Firestore, uid: string, body: 
     if (effective.from > effective.through) {
       const sales = sumSales([]);
       return { range: null, previousRange: null, totals: metrics(sales, 0, null), previous: null, granularity, trend: [], sales,
-        bestSales: null, highestExpense: null, bestProduct: null, topCustomer: null, dailyExpenseBuckets: false, reconciledHourly: true };
+        bestSales: null, highestExpense: null, bestProduct: null, topCustomer: null, cost: null, dailyExpenseBuckets: false, reconciledHourly: true };
     }
     const scoped = (collection: string) => scope(db, collection, cafeId, branchId);
-    const dailyQuery = (period: AnalyticsRange) => dateQuery(scoped(analyticsCollections.daily), "businessDate", period);
+    const dailyQuery = (period: AnalyticsRange) => analyticsDateQuery(scoped(analyticsCollections.daily), "businessDate", period);
     const expenses = (period: AnalyticsRange) => expenseLedger(db, cafeId, branchId, period);
     const includeCost = hasPlanFeature(plan, "profitAnalytics") && hasPermission(role, "analytics:profit:view");
-    const costs = (period: AnalyticsRange) => dateQuery(scoped(analyticsCollections.profit).where("periodType", "==", "daily"), "periodKey", period)
-      .select("periodKey", "branchId", "revenuePaisa", "estimatedFoodCostPaisa", "unknownCostUnits");
+    const costs = (period: AnalyticsRange) => dailyCostQuery(scoped(analyticsCollections.profit), period);
     const [current, prior, spending, priorSpending, currentCost, priorCost, hours] = await Promise.all([
       transaction.get(dailyQuery(effective)),
       previousRange ? transaction.get(dailyQuery(previousRange)) : null,
@@ -185,7 +167,7 @@ export async function readBusinessPerformance(db: Firestore, uid: string, body: 
       previousRange ? expenseLedgerTotal(transaction, expenses(previousRange)) : null,
       includeCost ? transaction.get(costs(effective)) : null,
       includeCost && previousRange ? transaction.get(costs(previousRange)) : null,
-      granularity === "hourly" ? transaction.get(dateQuery(scoped(analyticsCollections.hourly), "hourKey",
+      granularity === "hourly" ? transaction.get(analyticsDateQuery(scoped(analyticsCollections.hourly), "hourKey",
         { from: `${effective.from}T00`, through: `${effective.through}T23` }).select("businessDate", "hourKey", "netSalesPaisa", "orderCount")) : null,
     ]);
 
@@ -229,18 +211,19 @@ export async function readBusinessPerformance(db: Firestore, uid: string, body: 
 
     const [bestProduct, customer] = await Promise.all([
       sales.itemQuantity > 0 && hasPlanFeature(plan, "productAnalytics") && hasPermission(role, "analytics:products:view")
-        ? topProduct(transaction, dateQuery(scoped(ANALYTICS_PRODUCT_DAYS), "businessDate", effective, true), dailyRows) : null,
+        ? topProduct(transaction, analyticsDateQuery(scoped(ANALYTICS_PRODUCT_DAYS), "businessDate", effective, true), dailyRows) : null,
       sales.customerLinkedOrderCount > 0 && sales.orderCount <= customerBillLimit
         && hasPlanFeature(plan, "customerAnalytics") && hasPermission(role, "analytics:customers:view")
         ? topCustomer(transaction, db, cafeId, timestampQuery(scoped(BILLS_COLLECTION), "issuedAt", effective, true), sales) : null,
     ]);
     const peakSales = highest(granularity === "hourly" ? hourly : daily);
     const peakExpense = highest(expenseDays);
+    const cost = currentCost ? reconcileSaleCosts(dailyRows, currentCost.docs.map((doc) => doc.data() as CostRollup)) : null;
     return {
       range: effective, previousRange, sales, granularity, dailyExpenseBuckets, reconciledHourly,
-      totals: metrics(sales, totalExpense, currentCost ? costCoverage(dailyRows, currentCost.docs.map((doc) => doc.data() as ProfitAnalytics)) : null),
+      totals: metrics(sales, totalExpense, cost), cost,
       previous: previousRange ? metrics(sumSales(priorRows), priorSpending ?? 0,
-        priorCost ? costCoverage(priorRows, priorCost.docs.map((doc) => doc.data() as ProfitAnalytics)) : null) : null,
+        priorCost ? reconcileSaleCosts(priorRows, priorCost.docs.map((doc) => doc.data() as CostRollup)) : null) : null,
       trend: financialTrend(effective, granularity, daily, hourly, expenseDays, expenseHours),
       bestSales: peakSales ? { key: peakSales.key, netSalesPaisa: peakSales.amount } : null,
       highestExpense: peakExpense ? { key: peakExpense.key, expensesPaisa: peakExpense.amount } : null,

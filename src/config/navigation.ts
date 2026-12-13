@@ -10,10 +10,8 @@ import {
   Home,
   Package,
   ReceiptText,
-  Settings,
   ShoppingBag,
   Sparkles,
-  Star,
   Store,
   TrendingUp,
   Users,
@@ -65,7 +63,6 @@ const cafeManagementItems: NavigationItem[] = [
 
 const cafeAccountItems: NavigationItem[] = [
   { title: "Subscription", href: "/subscription", icon: CreditCard, permission: "subscription:view" },
-  { title: "Cafe Settings", href: "/settings", icon: Settings, permission: "cafe:settings" },
 ];
 
 const cafeWorkspaceSections: NavigationSection[] = [
@@ -87,9 +84,7 @@ export const navigationByRole: Record<UserRole, NavigationSection[]> = {
         { title: "Cafes", href: "/super-admin/cafes", icon: Store, permission: "platform:cafes:manage" },
         { title: "Subscriptions", href: "/super-admin/subscriptions", icon: ReceiptText, permission: "platform:subscriptions:manage" },
         { title: "Plans", href: "/super-admin/plans", icon: CreditCard, permission: "platform:plans:manage" },
-        { title: "Data Imports", href: "/super-admin/imports", icon: FileInput, permission: "platform:imports:manage" },
         { title: "Users", href: "/super-admin/users", icon: Users, permission: "platform:users:manage" },
-        { title: "System Settings", href: "/super-admin/settings", icon: Settings, permission: "platform:settings:manage" },
       ],
     },
   ],
@@ -104,9 +99,6 @@ export const navigationByRole: Record<UserRole, NavigationSection[]> = {
       title: "Customer",
       items: [
         { title: "Dashboard", href: "/customer", icon: Gauge, permission: "customer:dashboard:view" },
-        { title: "Orders", href: "/customer/orders", icon: ShoppingBag, permission: "customer:orders:view" },
-        { title: "Bills", href: "/customer/bills", icon: ReceiptText, permission: "customer:bills:view" },
-        { title: "Rewards", href: "/customer/rewards", icon: Star, permission: "customer:rewards:view" },
         { title: "Profile", href: "/customer/profile", icon: Users, permission: "customer:profile:view" },
       ],
     },

@@ -1,5 +1,4 @@
 import { BarChart3, Boxes, CheckCircle2, ClipboardList, Users } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SectionHeader } from "@/components/ui/SectionHeader";
@@ -14,7 +13,7 @@ export default function FeaturesPage() {
       <PublicHeader />
       <main className="mx-auto max-w-7xl space-y-12 px-4 py-10 sm:px-6 lg:px-8">
         <PageHeader
-          description="A closer look at the analytics-first product areas TasteTrack is designed to support for cafes in Nepal."
+          description="Analytics for cafe owners and managers in Nepal."
           eyebrow="Product"
           title="TasteTrack Product"
         />
@@ -41,8 +40,8 @@ export default function FeaturesPage() {
         <section className="space-y-6" id="analytics">
           <SectionHeader
             eyebrow="Analytics"
-            title="Designed for deeper cafe intelligence."
-            description="These capabilities describe the intended analytics surface. Production calculations will be implemented in later milestones."
+            title="Analytics from your cafe records."
+            description="Analytics availability depends on the cafe’s subscription and the user’s role."
           />
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {analyticsCoverage.map((section) => (
@@ -50,7 +49,6 @@ export default function FeaturesPage() {
                 <CardContent className="p-5">
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-[var(--foreground)]">{section.title}</h3>
-                    {section.badge ? <Badge variant="warning">{section.badge}</Badge> : null}
                   </div>
                   <ul className="space-y-2 text-sm leading-6 text-[var(--muted-foreground)]">
                     {section.items.map((item) => (
