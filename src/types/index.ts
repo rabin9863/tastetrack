@@ -62,6 +62,8 @@ export interface CafeMembership {
   role: CafeRole;
   status: MembershipStatus;
   branchIds: string[];
+  staffProfileId?: string;
+  defaultBranchId?: string | null;
   createdAt?: FirestoreDate;
   updatedAt?: FirestoreDate;
 }
@@ -105,6 +107,7 @@ export interface Branch {
   address?: string | null;
   province?: string | null;
   district?: string | null;
+  municipality?: string | null;
   status: "active" | "inactive";
   isPrimary: boolean;
   createdAt: FirestoreDate;

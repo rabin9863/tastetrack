@@ -32,7 +32,9 @@ export default function LoginPage() {
     }
 
     const next = new URLSearchParams(window.location.search).get("next");
-    if (role) {
+    if (next === "/staff-access") {
+      router.replace(next);
+    } else if (role) {
       const target = next?.startsWith("/") ? URL.parse(next, window.location.origin) : null;
       router.replace(target?.origin === window.location.origin && canAccessRoute(role, target.pathname)
         ? target.href.slice(target.origin.length) : getRoleConfig(role).homePath);

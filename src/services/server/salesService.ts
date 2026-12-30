@@ -51,7 +51,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
   const eventRef = analyticsEvent(db, cafeId, "checkout", checkoutId);
 
   return db.runTransaction(async (transaction) => {
-    const { cafeName, branchName, userName } = await authorizeSale(transaction, db, uid, cafeId, branchId, "orders:create", startedAt);
+    const { cafeName, branchName, userName, receipt } = await authorizeSale(transaction, db, uid, cafeId, branchId, "orders:create", startedAt);
     const recorded = (await transaction.get(orderRef)).data();
     if (recorded?.status === "completed") {
       if (recorded.cafeId !== cafeId || recorded.branchId !== branchId
@@ -122,7 +122,7 @@ export async function checkout(db: Firestore, uid: string, input: CheckoutInput)
     if (active) transaction.update(orderRef, completed);
     else transaction.create(orderRef, { ...completed, ...issuer, createdByUserId: uid, createdAt: paidAt });
     transaction.create(billRef, {
-      ...shared, ...issuer, orderId: orderRef.id, billNumber, issuedByUserId: uid, issuedAt: paidAt, createdAt: paidAt,
+      ...shared, ...issuer, receipt, orderId: orderRef.id, billNumber, issuedByUserId: uid, issuedAt: paidAt, createdAt: paidAt,
     });
     transaction.create(eventRef, { cafeId, branchId, kind: "checkout", sourceId: orderRef.id, eventId: checkoutId,
       occurredAt: paidAt, createdAt: timestamp });

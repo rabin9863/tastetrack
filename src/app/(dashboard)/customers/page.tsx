@@ -10,7 +10,7 @@ import { CustomerRemediation } from "@/components/operations/CustomerRemediation
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { hasPermission } from "@/config/roles";
+import { hasPermission, isBranchRestricted } from "@/config/roles";
 import { useCorePage } from "@/hooks/useCorePage";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
@@ -24,9 +24,10 @@ type Editor = { type: "create"; id: string } | { type: "edit" | "status"; custom
 
 export default function CustomersPage() {
   const cafeId = useCafeWorkspace()?.activeCafe.id ?? "";
-  const { role } = useAuth();
+  const { role, activeMembership } = useAuth();
   const canCreate = hasPermission(role, "customers:create");
   const canManage = hasPermission(role, "customers:manage");
+  const canReconcile = canManage && !isBranchRestricted(activeMembership);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [search, setSearch] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
@@ -49,7 +50,7 @@ export default function CustomersPage() {
   return (
     <>
       <PageHeader title="Customers" description="Find customers by mobile number and manage your cafe’s customer records." actions={<div className="flex flex-wrap gap-2">
-        {canManage && <Button variant="outline" onClick={() => setReview(true)}>Review duplicate phones</Button>}
+        {canReconcile && <Button variant="outline" onClick={() => setReview(true)}>Review duplicate phones</Button>}
         {createButton}
       </div>} />
       <div className="grid items-start gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1.4fr]">
@@ -74,7 +75,7 @@ export default function CustomersPage() {
       <OperationNotice message={notice} />
       {existingId && <Link className="text-sm font-semibold text-red-700 underline" href={`/customers/${existingId}`}>View Existing Customer</Link>}
       {phone && list.status === "error" && <p role="alert" className="text-sm text-red-700">{coreErrorMessage(list.error)}</p>}
-      {review && canManage && <CustomerRemediation cafeId={cafeId} onClose={() => setReview(false)} onChange={() => list.refresh(true)} />}
+      {review && canReconcile && <CustomerRemediation cafeId={cafeId} onClose={() => setReview(false)} onChange={() => list.refresh(true)} />}
       <OperationsList<Customer> {...list} title="Customers" rows={rows}
         emptyTitle={hasFilters ? "No matching customers" : "No customers have been added yet"}
         emptyDescription={search ? "Search applies to the loaded page. Browse further or search by mobile number."

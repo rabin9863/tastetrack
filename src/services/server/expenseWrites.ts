@@ -2,7 +2,7 @@ import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore"
 import { EXPENSES_COLLECTION } from "@/constants/firestore";
 import { applyExpenseAnalytics } from "@/services/server/analytics/expenses";
 import { analyticsEvent } from "@/services/server/analytics/records";
-import { authorizeCoreMutation, requireCoreBranch, salesId, SalesRequestError } from "@/services/server/salesAccess";
+import { authorizeCoreMutation, requireAssignedBranch, requireCoreBranch, salesId, SalesRequestError } from "@/services/server/salesAccess";
 import { operationId, salesRequestHash } from "@/services/server/salesRecords";
 import { expenseCategories, type ExpenseCategory, type ExpenseInput } from "@/types/coreDomain";
 import { boundedNumber, option, optionalText, requiredText } from "@/utils/coreValidation";
@@ -44,7 +44,7 @@ export async function writeExpense(db: Firestore, uid: string, body: unknown) {
   const eventRef = analyticsEvent(db, cafeId, "expense", mutationId);
 
   return db.runTransaction(async (transaction) => {
-    await authorizeCoreMutation(transaction, db, uid, cafeId, "expenses:view", "expenses");
+    const actor = await authorizeCoreMutation(transaction, db, uid, cafeId, "expenses:view", "expenses");
     const [record, marker] = await transaction.getAll(ref, eventRef);
     if (marker.exists) {
       if (marker.get("actorId") === uid && marker.get("requestHash") === requestHash) return { id };
@@ -54,6 +54,8 @@ export async function writeExpense(db: Firestore, uid: string, body: unknown) {
     if (action === "create" ? current : current?.cafeId !== cafeId) {
       throw new SalesRequestError(action === "create" ? "This expense identifier is already in use." : "Expense not found.", action === "create" ? 409 : 404);
     }
+    if (current) requireAssignedBranch(actor, current.branchId ?? null);
+    if (next) requireAssignedBranch(actor, next.branchId);
     if (next?.branchId) await requireCoreBranch(transaction, db, cafeId, next.branchId);
     const previous = current?.analyticsApplied === true ? {
       cafeId, branchId: current.branchId ?? null, category: current.category as ExpenseCategory,

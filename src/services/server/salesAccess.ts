@@ -46,7 +46,27 @@ function requireCafeAccess(records: DocumentSnapshot[], uid: string, cafeId: str
     throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
   }
   return { role, branchIds: membership.branchIds as string[] | undefined,
-    cafeName: cafe.name as string, userName: user.displayName as string };
+    branchRestricted: role === "cafe_staff" || (role === "cafe_admin" && typeof membership.staffProfileId === "string"),
+    cafe, cafeName: cafe.name as string, userName: user.displayName as string };
+}
+
+export async function authorizeWorkspaceChange(
+  transaction: Transaction, db: Firestore, uid: string, cafeId: string, permission: Permission, ownerOnly = true,
+) {
+  const records = await transaction.getAll(
+    ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
+  );
+  const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, permission);
+  if (ownerOnly && (actor.role !== "cafe_owner" || actor.cafe.ownerUserId !== uid)) {
+    throw new SalesRequestError("Only the cafe owner can make this change.", 403);
+  }
+  return { ...actor, plan: activeSubscription(records[4], cafeId, new Date()) };
+}
+
+export function requireAssignedBranch(actor: { branchRestricted: boolean; branchIds?: string[] }, branchId: string | null) {
+  if (actor.branchRestricted && (!branchId || !actor.branchIds?.includes(branchId))) {
+    throw new SalesRequestError("You don’t have access to this branch.", 403);
+  }
 }
 
 export async function authorizeCoreMutation(
@@ -55,10 +75,11 @@ export async function authorizeCoreMutation(
   const records = await transaction.getAll(
     ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
   );
-  requireCafeAccess(records.slice(0, 4), uid, cafeId, permission);
+  const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, permission);
   if (!hasPlanFeature(activeSubscription(records[4], cafeId, new Date()), feature)) {
     throw new SalesRequestError("Your subscription does not include this action.", 403);
   }
+  return actor;
 }
 
 export async function requireCoreBranch(transaction: Transaction, db: Firestore, cafeId: string, branchId: string, active = false) {
@@ -68,12 +89,13 @@ export async function requireCoreBranch(transaction: Transaction, db: Firestore,
   }
 }
 
-function activeSubscription(subscription: DocumentSnapshot, cafeId: string, now: Date) {
+export function activeSubscription(subscription: DocumentSnapshot, cafeId: string, now: Date) {
   const data = subscription.data();
   const trialEnds = millis(data?.trialEndsAt);
   const trialExpiry = Number.isFinite(trialEnds) ? trialEnds : millis(data?.startDate) + trialDays * 86_400_000;
   const active = data?.cafeId === cafeId && (data.status === "active" || (data.status === "trial" && trialExpiry > now.getTime()));
-  return active ? getPlan(data?.planId) : null;
+  const plan = active ? getPlan(data?.planId) : null;
+  return plan?.status === "active" ? plan : null;
 }
 
 export async function authorizeImport(transaction: Transaction, db: Firestore, uid: string, cafeId: string) {
@@ -81,7 +103,7 @@ export async function authorizeImport(transaction: Transaction, db: Firestore, u
     ...cafeAccessRefs(db, uid, cafeId), db.collection(SUBSCRIPTIONS_COLLECTION).doc(cafeId),
   );
   const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, "imports:manage");
-  if (!hasPlanFeature(activeSubscription(records[4], cafeId, new Date()), "historicalImport")) {
+  if (actor.branchRestricted || !hasPlanFeature(activeSubscription(records[4], cafeId, new Date()), "historicalImport")) {
     throw new SalesRequestError("Historical import requires an active subscription with migration access.", 403);
   }
   return actor;
@@ -96,8 +118,8 @@ export async function authorizeAnalyticsRead(
   );
   const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, analyticsPermissions[kind]);
   const plan = activeSubscription(records[4], cafeId, new Date());
+  requireAssignedBranch(actor, branchId);
   if (!plan || (branchId && records[5].get("cafeId") !== cafeId)
-    || (actor.role === "cafe_staff" && (!branchId || !actor.branchIds?.includes(branchId)))
     || !hasPlanFeature(plan, analyticsFeatures[kind]) || (feature && !hasPlanFeature(plan, feature))) {
     throw new SalesRequestError("Analytics are unavailable for this branch or subscription.", 403);
   }
@@ -112,9 +134,9 @@ export async function authorizePerformanceRead(
   );
   const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, "dashboard:view");
   const plan = activeSubscription(records[4], cafeId, new Date());
+  requireAssignedBranch(actor, branchId);
   if (!plan || !hasPlanFeature(plan, "dashboard") || !hasPlanFeature(plan, "salesAnalytics")
-    || !hasPermission(actor.role, "analytics:sales:view")
-    || (actor.role === "cafe_staff" && (!branchId || !actor.branchIds?.includes(branchId)))) {
+    || !hasPermission(actor.role, "analytics:sales:view")) {
     throw new SalesRequestError("Business performance is unavailable for this branch or subscription.", 403);
   }
   if (branchId) await requireCoreBranch(transaction, db, cafeId, branchId);
@@ -132,8 +154,8 @@ export async function authorizeSale(
   );
   const actor = requireCafeAccess(records.slice(0, 4), uid, cafeId, permission);
   const branch = records[4].data();
-  if (branch?.cafeId !== cafeId || (permission !== "orders:cancel" && branch.status !== "active")
-    || (actor.role === "cafe_staff" && !actor.branchIds?.includes(branchId))) {
+  requireAssignedBranch(actor, branchId);
+  if (branch?.cafeId !== cafeId || (permission !== "orders:cancel" && branch.status !== "active")) {
     throw new SalesRequestError("You don’t have access to this cafe or branch.", 403);
   }
   const plan = activeSubscription(records[5], cafeId, now);
@@ -141,5 +163,12 @@ export async function authorizeSale(
     && (!hasPlanFeature(plan, "pos") || !hasPlanFeature(plan, "billing")))) {
     throw new SalesRequestError("An active POS, orders, and billing subscription is required.", 403);
   }
-  return { cafeName: actor.cafeName, branchName: branch.name as string, userName: actor.userName };
+  const receiptText = (value: unknown) => typeof value === "string" && value.trim() ? value : null;
+  return { cafeName: actor.cafeName, branchName: branch.name as string, userName: actor.userName,
+    receipt: {
+      address: receiptText(branch.address) ?? receiptText(actor.cafe.address),
+      phone: receiptText(branch.phone) ?? receiptText(actor.cafe.phone),
+      email: receiptText(actor.cafe.email), panNumber: receiptText(actor.cafe.panNumber),
+    },
+  };
 }

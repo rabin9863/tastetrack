@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { getPlanLimit } from "@/config/plans";
+import { isBranchRestricted } from "@/config/roles";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
 import type { AnalyticsReadScope } from "@/services/analytics";
@@ -15,14 +16,13 @@ const allBranches = "all";
 
 export function useAnalyticsBranch(consolidated = true) {
   const workspace = useCafeWorkspace();
-  const { role } = useAuth();
+  const { role, activeMembership } = useAuth();
   const [selection, select] = useState(currentBranch);
   const cafeId = workspace?.activeCafe.id;
   const branches = workspace?.branches ?? [];
-  const plan = workspace?.plan;
-  const limit = plan ? getPlanLimit(plan, "branches") : 1;
   const manager = role === "cafe_owner" || role === "cafe_admin";
-  const allowedAll = consolidated && manager && workspace?.hasEntitlements && (limit === null || limit > 1);
+  const allowedAll = consolidated && manager && !isBranchRestricted(activeMembership) && workspace?.hasEntitlements
+    && (branches.length > 1 || workspace.plan?.limits.branches === null || (workspace.plan?.limits.branches ?? 1) > 1);
   const all = selection === allBranches && allowedAll;
   const branch = branches.find(({ id }) => id === selection) ?? workspace?.activeBranch;
   const branchId = all ? undefined : branch?.id;

@@ -32,6 +32,9 @@ export function AccountState() {
       onRetry={canRetry ? () => void refreshProfile() : undefined}
       onSignOut={async () => { await signOut(); router.replace("/login"); }}
     >
+      {["missing_profile", "no_role", "pending_access", "suspended"].includes(accessStatus) && (
+        <Link href="/staff-access" className={buttonStyles({ variant: "outline" })}>Staff invitations</Link>
+      )}
       {accessStatus === "no_role" && (
         <Link href="/onboarding" className={buttonStyles()}>Set up a cafe</Link>
       )}

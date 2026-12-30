@@ -28,3 +28,10 @@ Period analytics include the day that is 3, 12 or 36 calendar months before toda
 Each server request verifies the current active subscription, tenant, role and branch before reading qualifying periods. Direct client reads of daily, monthly, hourly and profit rollups are denied. Profit reports and sales cost reconciliation require an eligible cafe owner. After a downgrade, new server requests use the new plan immediately, and the open workspace adjusts when it receives the updated subscription.
 
 Lifetime customer, product, inventory and staff summaries, including RFM, aggregate recorded activity for the selected branch across its lifetime. The period cutoff applies to date-scoped reports and comparisons. It leaves these feature-gated cumulative summaries and authorized operational bills, orders and import jobs available under their existing permissions.
+
+
+## Staff and branch capacity
+
+The server reads the cafe subscription in the same Firestore transaction as a capacity-increasing operation. An active plan or unexpired trial is required to add or reactivate an active branch or employment record, reserve a login seat, or grant or change staff permissions. Active employment records and login seats each use the plan staff allowance. Login seats include active or legacy invited Cafe Staff and Cafe Admin memberships and pending setup reservations for new seats. The owner is excluded. Plans with a null limit have unlimited capacity.
+
+An upgrade immediately raises the ceiling on subsequent requests. A downgrade preserves existing branches, employee records, and memberships, including reserved invitations. Current plan features apply immediately. Creation, activation or any other capacity increase in an over-limit category is blocked until the resulting count fits the plan. Revocation, employment deactivation, branch deactivation when operationally safe, and routine metadata edits remain available. Expired invitations retain their reservation until revoked or used after a resend. Subscription billing and payment processing follow the existing application model. [Phase A implementation](V1_PHASE_A.md)

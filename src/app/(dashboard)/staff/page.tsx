@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { BranchField, TextField } from "@/components/operations/Fields";
 import { OperationEditor } from "@/components/operations/OperationEditor";
 import { OperationNotice, OperationsList, RecordBadge, searchPage } from "@/components/operations/OperationsList";
+import { StaffAccessEditor } from "@/components/operations/StaffAccessEditor";
 import { StaffEditor } from "@/components/operations/StaffEditor";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -12,16 +13,22 @@ import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ROLE_LABELS } from "@/constants/roles";
 import { useCorePage } from "@/hooks/useCorePage";
+import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
-import { formatDate } from "@/services/cafeService";
+import { formatDate, toDate } from "@/services/cafeService";
 import type { CoreCursor } from "@/services/coreFirestore";
-import { listStaffProfiles, readStaffMemberships, setStaffStatus } from "@/services/staffService";
+import { listStaffProfiles, readStaffMemberships, setStaffStatus, type StaffAccessAction } from "@/services/staffService";
 import type { StaffProfile } from "@/types/coreDomain";
+import { staffLoginStatus } from "@/utils/staffLoginStatus";
 
-type Editor = { type: "create" } | { type: "edit" | "status"; staff: StaffProfile };
+type Editor = { type: "create" } | { type: "edit" | "status"; staff: StaffProfile }
+  | { type: "access"; action: StaffAccessAction; staff: StaffProfile };
 
 export default function StaffPage() {
   const workspace = useCafeWorkspace();
+  const { user, role } = useAuth();
+  const uid = user?.uid ?? "";
+  const isOwner = role === "cafe_owner" && workspace?.activeCafe.ownerUserId === uid;
   const cafeId = workspace?.activeCafe.id ?? "";
   const branches = workspace?.branches ?? [];
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -36,10 +43,11 @@ export default function StaffPage() {
   const list = useCorePage(JSON.stringify([cafeId, branch]), read);
   const rows = searchPage(list.data?.rows ?? [], search, ({ displayName, jobTitle }) => [displayName, jobTitle]);
   const names = new Map(branches.map((entry) => [entry.id, entry.name]));
+  const membership = (staff: StaffProfile) => staff.userId ? list.data?.memberships.get(staff.userId) : undefined;
   const createButton = <Button onClick={() => setEditor({ type: "create" })}><Plus className="size-4" /> Add staff record</Button>;
 
-  function saved() {
-    setNotice("Staff record saved.");
+  function saved(message = "Staff record saved.") {
+    setNotice(message);
     list.refresh(editor?.type === "create");
   }
 
@@ -63,30 +71,56 @@ export default function StaffPage() {
             return other ? <>{primary} <span className="text-xs text-slate-500">+{other}</span></> : primary;
           } },
           { label: "Login access", cell: (row) => {
-            const member = row.userId ? list.data?.memberships.get(row.userId) : undefined;
-            return member ? <Badge variant={member.status === "active" ? "info" : "warning"}>
-              {ROLE_LABELS[member.role]}{member.status === "active" ? "" : ` · ${member.status}`}
-            </Badge> : <Badge>No login access</Badge>;
+            const member = membership(row);
+            const status = staffLoginStatus(row, member, toDate(row.loginInviteExpiresAt));
+            if (status === "pending" || status === "expired") {
+              return <Badge variant="warning">{status === "expired" ? "Setup expired" : "Setup pending"}
+                {row.pendingLoginRole && ` · ${ROLE_LABELS[row.pendingLoginRole]}`}</Badge>;
+            }
+            if (status === "active" && member) return <Badge variant="success">{ROLE_LABELS[member.role]}</Badge>;
+            if (status === "review") return <Badge variant="warning">Active membership · review</Badge>;
+            if (status === "revoked") return <Badge>Access revoked</Badge>;
+            if (status === "setup_required") return <Badge variant="warning">Setup required</Badge>;
+            return <Badge>No login access</Badge>;
           } },
           { label: "Employment", cell: (row) => <RecordBadge status={row.employmentStatus} /> },
           { label: "Joined", cell: (row) => formatDate(row.joinedAt) },
-          { label: "Actions", cell: (row) => <div className="flex gap-1">
-            <Button size="sm" variant="ghost" onClick={() => setEditor({ type: "edit", staff: row })}>Edit</Button>
-            <Button size="sm" variant="outline" onClick={() => setEditor({ type: "status", staff: row })}>
-              {row.employmentStatus === "active" ? "Deactivate" : "Activate"}
-            </Button>
-          </div> },
+          { label: "Actions", cell: (row) => {
+            const member = membership(row);
+            const protectedLink = row.userId || row.loginState === "pending";
+            const assignableRole = !member || member.role === "cafe_staff" || member.role === "cafe_admin";
+            const pending = row.loginState === "pending";
+            const active = member?.status === "active";
+            const accessButton = (action: StaffAccessAction, label: string) => <Button size="sm" variant="outline"
+              onClick={() => setEditor({ type: "access", action, staff: row })}>{label}</Button>;
+            return <div className="flex min-w-40 flex-wrap gap-1">
+              <Button size="sm" variant="ghost" onClick={() => setEditor({ type: "edit", staff: row })}>Edit</Button>
+              {(!protectedLink || (isOwner && assignableRole)) && <Button size="sm" variant="outline" onClick={() => setEditor({ type: "status", staff: row })}>
+                {row.employmentStatus === "active" ? "Deactivate employment" : "Activate employment"}
+              </Button>}
+              {isOwner && assignableRole && <>
+                {row.employmentStatus === "active" && !active && !pending &&
+                  accessButton("activate", row.loginState === "revoked" || member?.status === "suspended" ? "Reactivate login access" : "Activate login access")}
+                {row.employmentStatus === "active" && pending && accessButton("resend", "Resend account setup")}
+                {row.employmentStatus === "active" && (active || pending) && accessButton("manage", "Manage permissions")}
+                {row.employmentStatus === "active" && active && accessButton("reset", "Password reset")}
+                {(active || pending || member?.status === "invited") && accessButton("revoke", "Revoke login access")}
+              </>}
+            </div>;
+          } },
         ]} />
-      {(editor?.type === "create" || editor?.type === "edit") && <StaffEditor cafeId={cafeId}
+      {(editor?.type === "create" || editor?.type === "edit") && <StaffEditor uid={uid} cafeId={cafeId} isOwner={isOwner}
         staff={editor.type === "edit" ? editor.staff : undefined} branches={branches} onClose={() => setEditor(null)} onSuccess={saved} />}
       {editor?.type === "status" && <OperationEditor
         title={editor.staff.employmentStatus === "active" ? "Deactivate staff record" : "Activate staff record"}
         description={editor.staff.employmentStatus === "active"
-          ? `${editor.staff.displayName} will be marked inactive. Sign-in access is managed through the cafe membership.` : editor.staff.displayName}
+          ? `${editor.staff.displayName} will be marked inactive. Any active or pending access to this cafe will be revoked.` : editor.staff.displayName}
         destructive={editor.staff.employmentStatus === "active"}
         submitLabel={editor.staff.employmentStatus === "active" ? "Deactivate" : "Activate"}
         onClose={() => setEditor(null)} onSuccess={saved}
-        onSave={async () => setStaffStatus(cafeId, editor.staff.id, editor.staff.employmentStatus === "active" ? "inactive" : "active")} />}
+        onSave={async () => setStaffStatus(uid, cafeId, editor.staff.id, editor.staff.employmentStatus === "active" ? "inactive" : "active")} />}
+      {editor?.type === "access" && <StaffAccessEditor uid={uid} cafeId={cafeId} staff={editor.staff}
+        member={membership(editor.staff)} action={editor.action} onClose={() => setEditor(null)} onSuccess={saved} />}
     </>
   );
 }

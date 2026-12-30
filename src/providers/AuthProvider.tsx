@@ -17,6 +17,7 @@ import { signInWithEmail, signOutUser } from "@/services/authService";
 import {
   emptyAccess,
   getAccessErrorStatus,
+  observeUserMemberships,
   resolveUserAccess,
   type AccessStatus,
   type ResolvedAccess,
@@ -43,7 +44,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: (cafeId?: string) => Promise<void>;
   selectCafe: (cafeId: string) => void;
 }
 
@@ -120,9 +121,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await resolveAccess(null);
   }, [resolveAccess]);
 
-  const refreshProfile = useCallback(async () => {
+  const refreshProfile = useCallback(async (cafeId?: string) => {
+    if (cafeId && auth.currentUser) preferredCafe.current = { uid: auth.currentUser.uid, cafeId };
     await resolveAccess(auth.currentUser);
   }, [resolveAccess]);
+
+  useEffect(() => {
+    if (!user || isLoading || !access.profile || access.platformUser || access.status === "disabled") return;
+    const signature = (memberships: CafeMembership[]) => memberships.map(({ id, status, role, branchIds, staffProfileId, defaultBranchId }) =>
+      JSON.stringify([id, status, role, branchIds, staffProfileId, defaultBranchId])).sort().join("\n");
+    const initial = signature(access.memberships);
+    return observeUserMemberships(user.uid, (memberships) => {
+      if (signature(memberships) !== initial) void resolveAccess(user);
+    });
+  }, [access, isLoading, resolveAccess, user]);
 
   const selectCafe = useCallback((cafeId: string) => {
     const membership = access.memberships.find((entry) => entry.cafeId === cafeId && entry.status === "active" && isCafeRole(entry.role));

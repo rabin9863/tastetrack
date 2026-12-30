@@ -57,7 +57,8 @@ export async function remediationRequest(db: Firestore, uid: string, body: unkno
   }
   if (action !== "review" && action !== "backfill") throw new SalesRequestError("Choose an identity review action.");
   return db.runTransaction(async (transaction) => {
-    await authorizeCoreMutation(transaction, db, uid, cafeId, "customers:manage", "customers");
+    const actor = await authorizeCoreMutation(transaction, db, uid, cafeId, "customers:manage", "customers");
+    if (actor.branchRestricted) throw new SalesRequestError("Customer history reconciliation requires cafe-wide access.", 403);
     const { groups, invalidPhones } = await scanCustomers(transaction, db, cafeId);
     const duplicates = [...groups].filter(([, docs]) => docs.length > 1).sort(([a], [b]) => a.localeCompare(b));
     if (action === "review") {
@@ -139,7 +140,8 @@ function paidHistory(rows: DocumentSnapshot[]) {
 
 async function mergeCustomers(db: Firestore, uid: string, cafeId: string, canonicalId: string, phone: string, expected: Set<string>) {
   return db.runTransaction(async (transaction) => {
-    await authorizeCoreMutation(transaction, db, uid, cafeId, "customers:manage", "customers");
+    const actor = await authorizeCoreMutation(transaction, db, uid, cafeId, "customers:manage", "customers");
+    if (actor.branchRestricted) throw new SalesRequestError("Customer history reconciliation requires cafe-wide access.", 403);
     const { groups } = await scanCustomers(transaction, db, cafeId);
     const profiles = groups.get(phone) ?? [];
     const canonical = profiles.find(({ id }) => id === canonicalId);

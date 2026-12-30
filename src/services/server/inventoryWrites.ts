@@ -3,7 +3,7 @@ import {
   BRANCH_INVENTORY_COLLECTION, BRANCH_STOCK_COLLECTION, CAFES_COLLECTION, INVENTORY_ITEMS_COLLECTION, INVENTORY_TRANSACTIONS_COLLECTION,
 } from "@/constants/firestore";
 import { applyInventoryAnalytics } from "@/services/server/analytics/movements";
-import { authorizeCoreMutation, requireCoreBranch, salesId, SalesRequestError } from "@/services/server/salesAccess";
+import { authorizeCoreMutation, requireAssignedBranch, requireCoreBranch, salesId, SalesRequestError } from "@/services/server/salesAccess";
 import { operationId, salesRequestHash } from "@/services/server/salesRecords";
 import { inventoryUnits, type InventoryItem } from "@/types/coreDomain";
 import { option, quantityInThousandths } from "@/utils/coreValidation";
@@ -47,7 +47,8 @@ export async function writeInventory(db: Firestore, uid: string, body: unknown) 
     .doc(branchId).collection(BRANCH_STOCK_COLLECTION).doc(inventoryItemId);
 
   return db.runTransaction(async (transaction) => {
-    await authorizeCoreMutation(transaction, db, uid, cafeId, "inventory:view", "inventoryAnalytics");
+    const actor = await authorizeCoreMutation(transaction, db, uid, cafeId, "inventory:view", "inventoryAnalytics");
+    requireAssignedBranch(actor, branchId);
     await requireCoreBranch(transaction, db, cafeId, branchId, true);
     const [previousMovement, item, stock] = await transaction.getAll(ref, itemRef, stockRef);
     if (previousMovement.exists) {

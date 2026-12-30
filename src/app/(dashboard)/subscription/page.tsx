@@ -26,7 +26,8 @@ function SubscriptionUsage({ cafeId, branchLimit, staffLimit }: {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <StatCard icon={Building2} label="Branches used / plan allowance" value={formatUsage(data.branches, branchLimit)} helper="Active branches" />
-      <StatCard icon={Users} label="Staff used / plan allowance" value={formatUsage(data.staff, staffLimit)} helper="Active and invited cafe staff and admins" />
+      <StatCard icon={Users} label="Staff used / plan allowance" value={formatUsage(data.staff, staffLimit)} helper="Active memberships and reserved invitations" />
+      <StatCard icon={Users} label="Active employees / plan allowance" value={formatUsage(data.activeEmployees, staffLimit)} helper="Active employment records" />
     </div>
   );
 }
@@ -63,7 +64,7 @@ export default function SubscriptionPage() {
         {workspace.hasEntitlements ? "Your plan is on trial. No payment has been taken." : "Your trial has ended. Contact the platform administrator to restore plan access."}
       </p>}
       <SubscriptionUsage cafeId={workspace.activeCafe.id} branchLimit={getPlanLimit(plan, "branches")} staffLimit={getPlanLimit(plan, "staff")} />
-      <p className="text-sm text-slate-600">Branch and staff account changes are managed by the platform administrator.</p>
+      <p className="text-sm text-slate-600">Existing branches and staff remain available after a downgrade. Activation and new capacity are limited by the current plan.</p>
       <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
         <h2 className="text-xl font-semibold tracking-tight">Plan features</h2>
         <p className="mt-2 text-sm text-slate-600">{formatAnalyticsHistoryLimit(plan.limits.analyticsHistoryMonths)}. Lifetime summaries are labeled in analytics.</p>

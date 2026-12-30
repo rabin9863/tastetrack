@@ -1,10 +1,10 @@
 import {
-  collection, doc, getDocFromServer, getDocsFromServer, limit, query, where,
+  collection, doc, getDocFromServer, getDocsFromServer, limit, onSnapshot, query, where,
   type DocumentSnapshot, type DocumentData,
 } from "firebase/firestore";
 import {
   CAFE_CUSTOMER_RELATIONSHIPS_COLLECTION, CAFE_MEMBERSHIPS_COLLECTION,
-  PLATFORM_USERS_COLLECTION, USERS_COLLECTION, WORKSPACE_READ_LIMIT,
+  PLATFORM_USERS_COLLECTION, USERS_COLLECTION, WORKSPACE_READ_LIMIT, membershipId,
 } from "@/constants/firestore";
 import { isCafeRole, isPlatformRole } from "@/config/roles";
 import { db } from "@/lib/firebase/config";
@@ -45,6 +45,25 @@ async function ownRecords<T extends { id: string }>(name: string, uid: string) {
   return records.docs.map((record) => ({ ...record.data(), id: record.id }) as T);
 }
 
+function membershipQuery(uid: string) {
+  return query(collection(db, CAFE_MEMBERSHIPS_COLLECTION), where("userId", "==", uid));
+}
+
+function canonicalMemberships(uid: string, records: readonly DocumentSnapshot<DocumentData>[]) {
+  return records.flatMap((record) => {
+    const member = readDocument<CafeMembership>(record);
+    return member && member.userId === uid && member.id === membershipId(member.cafeId, uid) ? [member] : [];
+  });
+}
+
+export function observeUserMemberships(uid: string, receive: (memberships: CafeMembership[]) => void) {
+  return onSnapshot(membershipQuery(uid), { includeMetadataChanges: true }, (result) => {
+    if (!result.metadata.fromCache) receive(canonicalMemberships(uid, result.docs));
+  }, () => {
+    // Workspace reads and server mutations independently enforce current membership.
+  });
+}
+
 export async function resolveUserAccess(uid: string, preferredCafeId?: string): Promise<ResolvedAccess> {
   const [profileDoc, platformDoc] = await Promise.all([
     getDocFromServer(doc(db, USERS_COLLECTION, uid)),
@@ -62,7 +81,7 @@ export async function resolveUserAccess(uid: string, preferredCafeId?: string): 
     return { ...access, status: "active", role: platformUser.role };
   }
 
-  const memberships = await ownRecords<CafeMembership>(CAFE_MEMBERSHIPS_COLLECTION, uid);
+  const memberships = canonicalMemberships(uid, (await getDocsFromServer(membershipQuery(uid))).docs);
   const activeMemberships = memberships.filter(({ role, status }) => status === "active" && isCafeRole(role));
   const activeMembership = activeMemberships.find((entry) => entry.cafeId === preferredCafeId)
     ?? activeMemberships[0];

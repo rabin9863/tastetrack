@@ -1,13 +1,15 @@
 import {
-  and, collection, doc, getCountFromServer, getDocFromServer, getDocsFromServer,
-  limit, onSnapshot, or, query, runTransaction, serverTimestamp, where,
+  collection, doc, getDocFromServer, getDocsFromServer,
+  onSnapshot, query, runTransaction, serverTimestamp, where,
 } from "firebase/firestore";
+import { isBranchRestricted } from "@/config/roles";
 import { getPlan, trialDays, type PlanId } from "@/config/plans";
 import {
   BRANCHES_COLLECTION, CAFES_COLLECTION, CAFE_MEMBERSHIPS_COLLECTION,
   SUBSCRIPTIONS_COLLECTION, WORKSPACE_READ_LIMIT, membershipId,
 } from "@/constants/firestore";
-import { db } from "@/lib/firebase/config";
+import { auth, db } from "@/lib/firebase/config";
+import { submitCoreMutation } from "@/services/coreMutations";
 import { readDocument } from "@/services/userService";
 import type { Branch, Cafe, CafeMembership, FirestoreDate, Subscription } from "@/types";
 import { CoreValidationError, optionalEmail, optionalPhone, optionalText, requiredText } from "@/utils/coreValidation";
@@ -92,7 +94,7 @@ export function observeSubscription(cafeId: string, receive: (subscription: Subs
 }
 
 export async function readBranches(cafeId: string, membership?: CafeMembership) {
-  if (membership?.role === "cafe_staff") {
+  if (membership && isBranchRestricted(membership)) {
     const ids = [...new Set(membership.branchIds ?? [])].slice(0, WORKSPACE_READ_LIMIT);
     const branches = await Promise.all(ids.map(async (id) =>
       readDocument<Branch>(await getDocFromServer(doc(db, BRANCHES_COLLECTION, id))),
@@ -101,26 +103,15 @@ export async function readBranches(cafeId: string, membership?: CafeMembership) 
   }
 
   const branches = await getDocsFromServer(query(
-    collection(db, BRANCHES_COLLECTION), where("cafeId", "==", cafeId), limit(WORKSPACE_READ_LIMIT),
+    collection(db, BRANCHES_COLLECTION), where("cafeId", "==", cafeId),
   ));
   return branches.docs.map((branch) => ({ ...branch.data(), id: branch.id }) as Branch);
 }
 
-export async function readUsage(cafeId: string) {
-  const [branches, seats] = await Promise.all([
-    getCountFromServer(query(
-      collection(db, BRANCHES_COLLECTION), where("cafeId", "==", cafeId), where("status", "==", "active"),
-    )),
-    getCountFromServer(query(
-      collection(db, CAFE_MEMBERSHIPS_COLLECTION), and(where("cafeId", "==", cafeId), or(
-        and(where("role", "==", "cafe_admin"), where("status", "==", "active")),
-        and(where("role", "==", "cafe_admin"), where("status", "==", "invited")),
-        and(where("role", "==", "cafe_staff"), where("status", "==", "active")),
-        and(where("role", "==", "cafe_staff"), where("status", "==", "invited")),
-      )),
-    )),
-  ]);
-  return { branches: branches.data().count, staff: seats.data().count };
+export function readUsage(cafeId: string) {
+  return submitCoreMutation<{ branches: number; staff: number; activeEmployees: number }>(
+    auth.currentUser?.uid ?? "", "/api/workspace-usage", { cafeId },
+  );
 }
 
 export function toDate(value?: FirestoreDate) {

@@ -50,6 +50,9 @@ export interface Customer extends CafeRecord {
 }
 
 export interface StaffProfile extends CafeRecord {
+  loginState?: "active" | "pending" | "revoked";
+  loginInviteExpiresAt?: FirestoreDate;
+  pendingLoginRole?: "cafe_staff" | "cafe_admin" | null;
   userId?: string | null;
   displayName: string;
   phoneNumber?: string | null;

@@ -7,6 +7,7 @@ import { OperationEditor } from "@/components/operations/OperationEditor";
 import { formatNpr, OperationNotice, OperationsList } from "@/components/operations/OperationsList";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { isBranchRestricted } from "@/config/roles";
 import { useCorePage } from "@/hooks/useCorePage";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
@@ -23,15 +24,19 @@ type Editor = { action: "create" } | { action: "edit" | "delete"; expense: Expen
 export default function ExpensesPage() {
   const workspace = useCafeWorkspace();
   const cafeId = workspace?.activeCafe.id ?? "";
-  const { user } = useAuth();
+  const { user, activeMembership } = useAuth();
+  const restricted = isBranchRestricted(activeMembership);
   const branches = workspace?.branches ?? [];
   const branchNames = new Map(branches.map((entry) => [entry.id, entry.name]));
   const [filters, setFilters] = useState<ExpenseFilters>({});
   const [rangeError, setRangeError] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState("");
-  const read = useCallback((cursor: CoreCursor | null) => listExpenses(cafeId, filters, cursor), [cafeId, filters]);
-  const list = useCorePage(JSON.stringify([cafeId, filters]), read);
+  const branchId = restricted && !branches.some(({ id }) => id === filters.branchId)
+    ? workspace?.activeBranch?.id ?? branches[0]?.id : filters.branchId;
+  const read = useCallback((cursor: CoreCursor | null) => restricted && !branchId
+    ? Promise.resolve({ rows: [], next: null }) : listExpenses(cafeId, { ...filters, branchId }, cursor), [cafeId, filters, branchId, restricted]);
+  const list = useCorePage(JSON.stringify([cafeId, filters, branchId]), read);
   const mutationId = useRef<string | null>(null);
   function openEditor(next: Editor) {
     mutationId.current = null;
@@ -61,7 +66,7 @@ export default function ExpensesPage() {
         <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
           <TextField label="From date" name="from" type="date" />
           <TextField label="Through date" name="through" type="date" />
-          <BranchField name="branch" branches={branches} emptyLabel="All branches" />
+          <BranchField name="branch" branches={branches} emptyLabel={restricted ? undefined : "All branches"} defaultValue={branchId ?? ""} />
           <SelectField label="Category" name="category" options={[{ value: "", label: "All categories" }, ...categoryOptions]} />
           <div className="flex gap-1.5">
             <Button type="submit" variant="outline" className="h-11">Apply filters</Button>
@@ -106,7 +111,7 @@ export default function ExpensesPage() {
         <SelectField label="Category" name="category" required options={categoryOptions} defaultValue={expense?.category ?? "ingredients"} />
         <TextField label="Amount (NPR)" name="amount" type="number" min="0.01" step="0.01" required defaultValue={expense?.amountNpr} />
         <TextField label="Expense date" name="date" type="date" required defaultValue={nepalDateInput(date ?? new Date())} />
-        <BranchField name="branch" branches={branches} emptyLabel="Cafe-wide" retainedId={expense?.branchId ?? undefined}
+        <BranchField name="branch" branches={branches} emptyLabel={restricted ? undefined : "Cafe-wide"} required={restricted} retainedId={expense?.branchId ?? undefined}
           defaultValue={expense ? expense.branchId ?? "" : workspace?.activeBranch?.id ?? ""} />
         <TextField label="Payment method" name="payment" placeholder="Cash, bank transfer…" maxLength={60} defaultValue={expense?.paymentMethod ?? ""} />
         <TextAreaField label="Notes" name="notes" maxLength={1000} defaultValue={expense?.notes ?? ""} />

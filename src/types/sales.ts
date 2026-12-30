@@ -92,6 +92,7 @@ export interface Order extends SaleFields {
 }
 
 export interface Bill extends SaleFields {
+  receipt?: { address: string | null; phone: string | null; email: string | null; panNumber: string | null };
   orderId: string;
   billNumber: string;
   paymentMethod: HistoricalPaymentMethod;

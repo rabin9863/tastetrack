@@ -90,6 +90,10 @@ function Receipt({ bill, print }: { bill: Bill; print: boolean }) {
         <header className="border-b border-slate-200 pb-4">
           <p className="font-semibold text-slate-900">{bill.cafeName}</p>
           <p className="text-sm text-slate-600">{bill.branchName}</p>
+          {bill.receipt?.address && <p className="text-sm text-slate-600">{bill.receipt.address}</p>}
+          {bill.receipt?.phone && <p className="text-sm text-slate-600">{bill.receipt.phone}</p>}
+          {bill.receipt?.email && <p className="break-words text-sm text-slate-600">{bill.receipt.email}</p>}
+          {bill.receipt?.panNumber && <p className="text-sm text-slate-600">PAN {bill.receipt.panNumber}</p>}
           <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-950">Receipt</h1>
           <p className="text-sm font-medium text-slate-700">{bill.billNumber}</p>
         </header>

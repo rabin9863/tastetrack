@@ -215,3 +215,7 @@ export function hasPermission(role: UserRole | null, permission: Permission) {
 
   return roleConfigs[role].permissions.includes(permission);
 }
+
+export function isBranchRestricted(membership?: { role: string; staffProfileId?: string } | null) {
+  return membership?.role === "cafe_staff" || (membership?.role === "cafe_admin" && typeof membership.staffProfileId === "string");
+}

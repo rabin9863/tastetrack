@@ -126,7 +126,7 @@ test("owner registration and onboarding normalize values and create one workspac
   }
   await expect.poll(async () => (await verificationCodes()).length).toBe(1);
   await page.getByRole("button", { name: "Resend verification email" }).click();
-  await expect(page.getByText("Verification email sent. Check your inbox.")).toBeVisible();
+  await expect(page.getByText("Firebase accepted the verification email request. Check your inbox.")).toBeVisible();
   const codes = await verificationCodes();
   expect(codes).toHaveLength(2);
   await applyActionCode(getAuth(accounts.owner.client), codes.at(-1).oobCode);

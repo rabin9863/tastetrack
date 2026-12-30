@@ -14,7 +14,7 @@ import { CafeWorkspaceProvider, useWorkspaceLoader } from "@/providers/CafeWorks
 function CafeDashboardShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { role, signOut, activeMembership, memberships, selectCafe } = useAuth();
-  const { status, data, retry } = useWorkspaceLoader();
+  const { status, data, retry, refresh } = useWorkspaceLoader();
 
   if (!role || status === "loading") return <AuthLoadingState message="Opening your cafe workspace" />;
   if (!data) {
@@ -31,7 +31,7 @@ function CafeDashboardShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <CafeWorkspaceProvider data={data} key={data.activeCafe.id}>
+    <CafeWorkspaceProvider data={data} refresh={refresh} key={data.activeCafe.id}>
       <DashboardShell role={role}>
         <WorkspaceFeatureGate>{children}</WorkspaceFeatureGate>
       </DashboardShell>

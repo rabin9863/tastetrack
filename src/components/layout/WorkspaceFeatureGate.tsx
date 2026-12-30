@@ -6,6 +6,7 @@ import { LockKeyhole } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { buttonStyles } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { isBranchRestricted } from "@/config/roles";
 import { getRouteFeature } from "@/config/featureAccess";
 import { featureGroups, hasPlanFeature, publicPlans } from "@/config/plans";
 import { useAuth } from "@/providers/AuthProvider";
@@ -16,10 +17,14 @@ const featureLabels = Object.assign({}, ...Object.values(featureGroups)) as Reco
 export function WorkspaceFeatureGate({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const workspace = useCafeWorkspace();
-  const { role } = useAuth();
+  const { role, activeMembership } = useAuth();
   const feature = getRouteFeature(path);
 
   if (!workspace || !feature || path === "/dashboard") return children;
+  if (feature === "historicalImport" && isBranchRestricted(activeMembership)) {
+    return <EmptyState icon={LockKeyhole} title="Cafe-wide access required"
+      description="Ask the cafe owner to run a historical data import." />;
+  }
   if (workspace.hasEntitlements && hasPlanFeature(workspace.plan, feature)) return children;
 
   const title = featureLabels[feature];

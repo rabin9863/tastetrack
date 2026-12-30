@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/providers/AuthProvider";
 import { checkEmailVerification, getFriendlyAuthError, requestEmailVerification } from "@/services/authService";
 
-export function EmailVerification() {
+export function EmailVerification({ onVerified }: { onVerified?: () => void } = {}) {
   const { user } = useAuth();
   const titleId = useId();
   const running = useRef(false);
@@ -22,9 +22,10 @@ export function EmailVerification() {
     try {
       if (action === "resend") {
         await requestEmailVerification(account);
-        setMessage({ success: true, text: "Verification email sent. Check your inbox." });
+        setMessage({ success: true, text: "Firebase accepted the verification email request. Check your inbox." });
       } else {
         const verified = await checkEmailVerification(account);
+        if (verified) onVerified?.();
         setMessage({ success: true, text: verified ? "Email verified." : "Open the verification link in your email, then check again." });
       }
     } catch (error) {

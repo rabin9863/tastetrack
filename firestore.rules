@@ -41,6 +41,14 @@ service cloud.firestore {
     function manager(cafeId) {
       return hasMembership(cafeId, ["cafe_owner", "cafe_admin"]) && canOpenCafe(cafeId);
     }
+    function branchRestricted(cafeId) {
+      let membership = member(cafeId);
+      return membership.role == "cafe_staff"
+        || (membership.role == "cafe_admin" && membership.get("staffProfileId", null) is string);
+    }
+    function assignedBranch(cafeId, branchId) {
+      return !branchRestricted(cafeId) || (branchId is string && branchId in member(cafeId).branchIds);
+    }
     function onboarding(cafeId) {
       return isSelf(cafeId) && activeProfile()
         && !exists(cafePath(cafeId))
@@ -171,11 +179,11 @@ service cloud.firestore {
     }
 
     match /branches/{branchId} {
-      allow get: if superAdmin() || manager(resource.data.cafeId)
+      allow get: if superAdmin() || (manager(resource.data.cafeId) && assignedBranch(resource.data.cafeId, branchId))
         || (hasMembership(resource.data.cafeId, ["cafe_staff"])
           && canOpenCafe(resource.data.cafeId)
           && branchId in member(resource.data.cafeId).branchIds);
-      allow list: if superAdmin() || manager(resource.data.cafeId);
+      allow list: if superAdmin() || (manager(resource.data.cafeId) && !branchRestricted(resource.data.cafeId));
       allow create: if onboarding(branchId) && validPrimaryBranch(branchId);
     }
 
@@ -258,7 +266,7 @@ service cloud.firestore {
     }
     function salesReader(data) {
       return coreReader(data.cafeId) && salesSubscription(data.cafeId)
-        && (member(data.cafeId).role != "cafe_staff" || data.branchId in member(data.cafeId).branchIds);
+        && assignedBranch(data.cafeId, data.branchId);
     }
     match /tables/{id} {
       allow get: if salesReader(resource.data);
@@ -328,56 +336,29 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    function validStaffBranches(data) {
-      let ids = data.branchIds;
-      let primary = data.get("defaultBranchId", null);
-      return ids is list && ids.size() <= 4 && ids.toSet().size() == ids.size()
-        && (primary == null || primary in ids)
-        && (ids.size() < 1 || branchBelongs(data.cafeId, ids[0]))
-        && (ids.size() < 2 || branchBelongs(data.cafeId, ids[1]))
-        && (ids.size() < 3 || branchBelongs(data.cafeId, ids[2]))
-        && (ids.size() < 4 || branchBelongs(data.cafeId, ids[3]));
-    }
-    function validStaffLink(cafeId, uid) {
-      let id = cafeId + "__" + uid;
-      let link = get(/databases/$(database)/documents/cafeMemberships/$(id)).data;
-      return link.cafeId == cafeId && link.userId == uid
-        && link.role in ["cafe_owner", "cafe_admin", "cafe_staff"];
-    }
-    function validStaff(data, checkBranches, checkLink, checkEmail) {
-      let uid = data.get("userId", null);
-      let joinedAt = data.get("joinedAt", null);
-      return data.keys().hasOnly([
-          "cafeId", "userId", "displayName", "phoneNumber", "email", "jobTitle", "employmentStatus",
-          "defaultBranchId", "branchIds", "joinedAt", "avatarUrl", "createdAt", "updatedAt"
-        ])
-        && nonEmpty(data.displayName, 100) && optionalPhone(data)
-        && (checkEmail ? optionalEmail(data, "email") : optionalText(data, "email", 254))
-        && optionalText(data, "jobTitle", 100) && validStatus(data.employmentStatus)
-        && (joinedAt == null || joinedAt is timestamp) && optionalMedia(data, "avatarUrl")
-        && (!checkBranches || validStaffBranches(data))
-        && (!checkLink || uid == null || (validId(uid) && validStaffLink(data.cafeId, uid)));
-    }
     match /staffProfiles/{id} {
       allow get: if coreManager(resource.data.cafeId);
       allow list: if boundedCoreList() && coreManager(resource.data.cafeId);
-      allow create: if coreManager(request.resource.data.cafeId)
-        && coreCreate(request.resource.data) && validStaff(request.resource.data, true, true, true);
-      allow update: if coreManager(resource.data.cafeId) && coreUpdate(request.resource.data, [
-          "userId", "displayName", "phoneNumber", "email", "jobTitle", "employmentStatus",
-          "defaultBranchId", "branchIds", "joinedAt", "avatarUrl"
-        ]) && validStaff(
-          request.resource.data,
-          request.resource.data.diff(resource.data).affectedKeys().hasAny(["defaultBranchId", "branchIds"]),
-          request.resource.data.diff(resource.data).affectedKeys().hasAny(["userId"]),
-          request.resource.data.diff(resource.data).affectedKeys().hasAny(["email"])
-        );
+    }
+
+    match /staffAccessInvitations/{id} {
+      allow read, write: if false;
+    }
+
+    match /cafes/{cafeId}/management/{id} {
+      allow read, write: if false;
+    }
+
+    match /cafes/{cafeId}/managementAudit/{id} {
+      allow read, write: if false;
     }
 
     // Expenses and inventory movements are written with their rollups by the server.
     match /expenses/{id} {
-      allow get: if coreManager(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && salesSubscription(resource.data.cafeId);
+      allow get: if coreManager(resource.data.cafeId) && salesSubscription(resource.data.cafeId)
+        && assignedBranch(resource.data.cafeId, resource.data.get("branchId", null));
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && salesSubscription(resource.data.cafeId)
+        && assignedBranch(resource.data.cafeId, resource.data.get("branchId", null));
     }
 
     function validInventoryItem(data) {
@@ -401,13 +382,15 @@ service cloud.firestore {
     }
 
     match /cafes/{cafeId}/branchInventory/{branchId}/items/{itemId} {
-      allow get: if coreManager(cafeId) && growthSubscription(cafeId) && branchBelongs(cafeId, branchId);
-      allow list: if boundedCoreList() && coreManager(cafeId) && growthSubscription(cafeId) && branchBelongs(cafeId, branchId);
+      allow get: if coreManager(cafeId) && growthSubscription(cafeId) && branchBelongs(cafeId, branchId) && assignedBranch(cafeId, branchId);
+      allow list: if boundedCoreList() && coreManager(cafeId) && growthSubscription(cafeId) && branchBelongs(cafeId, branchId) && assignedBranch(cafeId, branchId);
     }
 
     match /inventoryTransactions/{id} {
-      allow get: if coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
-      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId);
+      allow get: if coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId)
+        && assignedBranch(resource.data.cafeId, resource.data.branchId);
+      allow list: if boundedCoreList() && coreManager(resource.data.cafeId) && growthSubscription(resource.data.cafeId)
+        && assignedBranch(resource.data.cafeId, resource.data.branchId);
     }
 
     // Period and profit rollups are server-only so plan history can be checked at read time.
@@ -420,10 +403,12 @@ service cloud.firestore {
     match /{analyticsCollection}/{id} {
       allow get: if analyticsCollection in ["analyticsProducts", "analyticsCustomers", "analyticsStaff", "analyticsInventory"]
         && analyticsReader(resource.data.cafeId, analyticsCollection in
-          ["analyticsCustomers", "analyticsStaff", "analyticsInventory"]);
+          ["analyticsCustomers", "analyticsStaff", "analyticsInventory"])
+        && assignedBranch(resource.data.cafeId, resource.data.branchId);
       allow list: if boundedCoreList() && analyticsCollection in ["analyticsProducts", "analyticsCustomers", "analyticsStaff", "analyticsInventory"]
         && analyticsReader(resource.data.cafeId, analyticsCollection in
-          ["analyticsCustomers", "analyticsStaff", "analyticsInventory"]);
+          ["analyticsCustomers", "analyticsStaff", "analyticsInventory"])
+        && assignedBranch(resource.data.cafeId, resource.data.branchId);
     }
   }
 }

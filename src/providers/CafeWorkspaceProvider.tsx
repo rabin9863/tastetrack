@@ -17,6 +17,7 @@ interface Workspace extends WorkspaceData {
   plan: SubscriptionPlan | null;
   hasEntitlements: boolean;
   selectBranch: (id: string) => void;
+  refresh: () => void;
 }
 
 type WorkspaceState = {
@@ -36,10 +37,11 @@ export function useWorkspaceLoader() {
   const cafeId = activeMembership?.cafeId ?? "";
   const [state, setState] = useState<WorkspaceState>({ status: "loading", cafeId: "", data: null });
   const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => setAttempt((previous) => previous + 1), []);
   const retry = useCallback(() => {
     setState({ status: "loading", cafeId, data: null });
-    setAttempt((previous) => previous + 1);
-  }, [cafeId]);
+    refresh();
+  }, [cafeId, refresh]);
 
   useEffect(() => {
     if (!activeMembership) return;
@@ -77,13 +79,15 @@ export function useWorkspaceLoader() {
     return () => { current = false; unsubscribe?.(); };
   }, [activeMembership, attempt, cafeId]);
 
-  return { status: state.cafeId === cafeId ? state.status : "loading", data: state.cafeId === cafeId ? state.data : null, retry };
+  return { status: state.cafeId === cafeId ? state.status : "loading", data: state.cafeId === cafeId ? state.data : null, retry, refresh };
 }
 
-export function CafeWorkspaceProvider({ data, children }: { data: WorkspaceData; children: ReactNode }) {
+export function CafeWorkspaceProvider({ data, refresh, children }: { data: WorkspaceData; refresh: () => void; children: ReactNode }) {
+  const { activeMembership } = useAuth();
   const [branchId, setBranchId] = useState("");
   const branches = data.branches.filter((branch) => branch.status === "active");
   const activeBranch = branches.find((branch) => branch.id === branchId)
+    ?? branches.find((branch) => branch.id === activeMembership?.defaultBranchId)
     ?? branches.find((branch) => branch.isPrimary) ?? branches[0] ?? null;
   const subscription = data.subscription;
   const trialEndsAt = subscription ? trialEnd(subscription) : null;
@@ -93,7 +97,7 @@ export function CafeWorkspaceProvider({ data, children }: { data: WorkspaceData;
 
   return (
     <CafeWorkspaceContext.Provider value={{
-      ...data, activeBranch, plan: getPlan(subscription?.planId), hasEntitlements, selectBranch: setBranchId,
+      ...data, activeBranch, plan: getPlan(subscription?.planId), hasEntitlements, selectBranch: setBranchId, refresh,
     }}>
       {children}
     </CafeWorkspaceContext.Provider>

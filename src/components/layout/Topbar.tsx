@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell, ChevronDown, LogOut, Menu } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
@@ -71,6 +72,8 @@ export function Topbar({ role, onMenuClick, mobileNavId, mobileNavOpen, onSignOu
           <div className="absolute right-0 z-10 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
             <p className="truncate text-sm font-semibold">{name}</p>
             {!demo && user?.email && <p className="truncate text-xs text-slate-600">{user.email}</p>}
+            {!demo && user && role !== "super_admin" && <Link href="/staff-access"
+              className="mt-2 block rounded-md px-2 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Staff invitations</Link>}
             {onSignOut && <button type="button" onClick={onSignOut} className="mt-2 flex w-full items-center gap-2 rounded-md py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50">
               <LogOut className="ml-2 size-4" aria-hidden="true" /> Sign out
             </button>}

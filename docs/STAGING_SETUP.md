@@ -1,5 +1,7 @@
 # TasteTrack staging on Spark
 
+The [Phase A.1 checkpoint](V1_PHASE_A1_RELEASE_CHECKPOINT.md#staging-configuration) records the current read-only metadata. The existing staging database and indexes were verified in December. The assessment below describes the November baseline.
+
 **Suitability on 27 November 2026:** `taste-track-5af3b` is a candidate. It is separate from production, but its current use needs owner confirmation before activation.
 
 | Read-only check | Result |
@@ -31,7 +33,7 @@ npm run build
 npm exec -- tsc --noEmit --strict
 ```
 
-Configure a separate, protected Node.js host with access limited to authorized testers, staging-only public environment settings, and staging-only keyless Application Default Credentials. Use a supported attached identity or approved workload identity integration. Use an identity scoped to the staging project, with the Firestore read/write permissions needed by the application and `firebaseauth.users.get` for revoked-token verification. Keep index and rules administration with the release operator. Provision no key files. Verify actual hosted ADC from an authenticated staging session before claiming compatibility. Static Firebase Hosting cannot serve TasteTrack's Node route handlers on its own. [Firebase Admin SDK](https://firebase.google.com/docs/admin/setup/) · [Spark compatibility](SPARK_COMPATIBILITY.md)
+Configure a separate, protected Node.js host with access limited to authorized testers, staging-only public environment settings, and staging-only keyless Application Default Credentials. Use a supported attached identity or approved workload identity integration. Use an identity scoped to the staging project, with the Firestore read/write permissions needed by the application and `firebaseauth.users.get` and `firebaseauth.users.create` for revoked-token verification and staff provisioning. Keep index and rules administration with the release operator. Provision no key files. Verify actual hosted ADC from an authenticated staging session before claiming compatibility. Static Firebase Hosting cannot serve TasteTrack's Node route handlers on its own. [Firebase Admin SDK](https://firebase.google.com/docs/admin/setup/) · [Spark compatibility](SPARK_COMPATIBILITY.md)
 
 ## Approvals and checks before activation
 
@@ -40,4 +42,4 @@ Configure a separate, protected Node.js host with access limited to authorized t
 3. After separate deployment approval, apply the two index phases in the [readiness runbook](DEPLOYMENT_READINESS.md). Require every index and override to be ready, then apply and verify hardened candidate rules before admitting app traffic. Capture the exact candidate SHA and resulting ruleset.
 4. After hosting approval, test protected access, stage-project token audience, signed-out and revoked tokens, two-cafe data boundaries, staff assigned branch checks, owner/admin permissions, and a synthetic POS checkout. Verify legacy direct customer writes fail, canonical phone uniqueness, and the remaining smoke checklist. Rehearse an identity-safe app rollback under hardened rules.
 
-The local production build and emulator tests cover the candidate and environment guards. Cloud staging and hosted credentials have not been verified. Production remains on hold.
+The [Phase A checkpoint](V1_PHASE_A.md) adds setup-email, staff revocation, branch and rollback checks. The local production build and emulator tests cover the candidate and environment guards. Cloud staging and hosted credentials have not been verified. Production remains on hold.

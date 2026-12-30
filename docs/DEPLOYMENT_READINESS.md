@@ -1,5 +1,7 @@
 # TasteTrack deployment readiness
 
+The [v1.0 Phase A checkpoint](V1_PHASE_A.md) records the latest local implementation, verification and staging gates. The cloud inventory below is the November 2026 assessment.
+
 **27 November 2026 · NO-GO for production.** The review covers the working tree on `feature/pos-orders-billing` at `ca4e21b`, including uncommitted milestone files and the local Menu Engineering fix. The configured Firebase target `taste-track-f3182` uses the `(default)` Firestore Native Standard database in Mumbai (`asia-south1`).
 
 ## Release gates

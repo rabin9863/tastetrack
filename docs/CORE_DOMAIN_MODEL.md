@@ -7,13 +7,13 @@ The authenticated menu, customers, staff, expenses, and inventory panels use Fir
 | `categories/{id}` | Menu grouping with name, optional description, numeric sort order, and active or inactive status. |
 | `menuItems/{id}` | Category reference, name, description, selling price and optional estimated cost in NPR, SKU, availability, optional HTTPS image URL, and inventory-tracking preference. Margin preview is price less estimated cost. |
 | `customers/{id}` | Cafe-owned name, optional Nepal mobile, email and notes, status, visit dates, maintained counters, spending, average bill, and loyalty points. Optional `userId` is reserved for trusted account linking. |
-| `staffProfiles/{id}` | Employment record with name, optional contact, job title, joined date and avatar, employment status, primary and additional branches, and optional link to an existing same-cafe membership. |
+| `staffProfiles/{id}` | Employment record with name, optional contact, job title, joined date and avatar, employment status, primary and additional branches, and optional link to a verified Firebase identity and its same-cafe membership. |
 | `expenses/{id}` | Expense category, description, positive NPR amount, expense date, optional branch, payment method and notes, and creator and updater UIDs. An omitted branch indicates a cafe-wide expense. |
 | `inventoryItems/{id}` | Cafe-level item definition with name, SKU, immutable unit, default reorder level, estimated cost in NPR, and active or inactive status. |
 | `cafes/{cafeId}/branchInventory/{branchId}/items/{itemId}` | Branch balance in integer thousandths of the item's unit, linked to its last stock movement. |
 | `inventoryTransactions/{id}` | Immutable movement with cafe, branch, item, type, quantity in integer thousandths, optional unit cost and reason, actor UID, and server timestamps. |
 
-Menu and staff images are optional URL metadata. The directory uses initials for a consistent fallback, and upload and delivery are reserved for the Cloudinary milestone. A staff profile can be created with zero branch assignments, four at most, and no account. Assigning a linked UID displays the existing access role. Login privileges still come from the canonical membership document. The customer create flow makes a local record, optionally normalizes a Nepal mobile number to `+977`, and initializes the summaries to zero. Trusted operational workflows can maintain customer summaries in later milestones.
+Menu and staff images are optional URL metadata. The directory uses initials for a consistent fallback, and upload and delivery are reserved for the Cloudinary milestone. A staff profile can be created with zero branch assignments, four at most, and no account. The owner manages login access on the existing record. Firebase verification and invitation acceptance create or reactivate the canonical cafe membership. The customer create flow makes a local record, optionally normalizes a Nepal mobile number to `+977`, and initializes the summaries to zero. Trusted operational workflows can maintain customer summaries in later milestones.
 
 ## Stock balances and movements
 

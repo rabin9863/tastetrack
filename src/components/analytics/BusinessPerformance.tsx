@@ -5,6 +5,7 @@ import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, 
 import { AnalyticsErrorState, AnalyticsLoading } from "@/components/analytics/ReportPresentation";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { isBranchRestricted } from "@/config/roles";
 import { useWorkspaceRead } from "@/hooks/useWorkspaceRead";
 import { useAuth } from "@/providers/AuthProvider";
 import { useCafeWorkspace } from "@/providers/CafeWorkspaceProvider";
@@ -43,7 +44,7 @@ function savedFilters(key: string, today: string, earliest?: string): Filters {
 }
 
 export function BusinessPerformance({ cafeId }: { cafeId: string }) {
-  const { user, role } = useAuth();
+  const { user, role, activeMembership } = useAuth();
   const workspace = useCafeWorkspace();
   const [today, setToday] = useState(() => nepalDateInput(new Date()));
   useEffect(() => {
@@ -56,9 +57,9 @@ export function BusinessPerformance({ cafeId }: { cafeId: string }) {
   const [selecting, setSelecting] = useState(filters.preset);
   const [draft, setDraft] = useState(filters.custom);
   const [error, setError] = useState("");
-  const canConsolidate = role === "cafe_owner" || role === "cafe_admin";
+  const canConsolidate = (role === "cafe_owner" || role === "cafe_admin") && !isBranchRestricted(activeMembership);
   const branch = workspace?.branches.some(({ id }) => id === filters.branch) ? filters.branch
-    : canConsolidate ? "" : workspace?.activeBranch?.id ?? "";
+    : canConsolidate ? "" : workspace?.activeBranch?.id ?? workspace?.branches[0]?.id ?? "";
   const { preset, custom: { from, through } } = filters;
   const rangeIssue = preset === "custom" ? validatePerformanceRange({ from, through }, today, earliest) : null;
   const read = useCallback(() => {
