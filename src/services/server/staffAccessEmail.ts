@@ -1,8 +1,33 @@
+import { FieldValue, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, sendPasswordResetEmail } from "firebase/auth";
+import { CAFES_COLLECTION } from "@/constants/firestore";
 import { emulatorHosts, resolveFirebaseEnvironment } from "@/lib/firebase/environment";
+import { SalesRequestError } from "@/services/server/salesAccess";
 
 const appName = "tastetrack-staff-email";
+const dailyEmailLimit = 20;
+const emailWindowMs = 86_400_000;
+export const staffEmailIntervalMs = 60_000;
+
+type EmailAttempt = { staffId: string; kind: "setup" | "recovery"; attemptedAt: number };
+
+export async function reserveStaffEmail(
+  transaction: Transaction, db: Firestore, cafeId: string, staffId: string, kind: EmailAttempt["kind"],
+) {
+  const ref = db.collection(CAFES_COLLECTION).doc(cafeId).collection("management").doc("staffEmail");
+  const record = await transaction.get(ref);
+  const now = Date.now();
+  const previous = (record.get("attempts") ?? []) as EmailAttempt[];
+  const attempts = previous.filter(({ attemptedAt }) => attemptedAt > now - emailWindowMs);
+  if (attempts.some((attempt) => attempt.staffId === staffId && attempt.kind === kind
+    && now - attempt.attemptedAt < staffEmailIntervalMs)) return false;
+  if (attempts.length >= dailyEmailLimit) {
+    throw new SalesRequestError("This cafe has reached its 24-hour staff email limit. Try again later.", 429);
+  }
+  transaction.set(ref, { attempts: [...attempts, { staffId, kind, attemptedAt: now }], updatedAt: FieldValue.serverTimestamp() });
+  return true;
+}
 
 export async function requestStaffEmail(email: string) {
   try {

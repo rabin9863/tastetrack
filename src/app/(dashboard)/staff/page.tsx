@@ -29,6 +29,7 @@ export default function StaffPage() {
   const { user, role } = useAuth();
   const uid = user?.uid ?? "";
   const isOwner = role === "cafe_owner" && workspace?.activeCafe.ownerUserId === uid;
+  const canRequestStaffEmail = workspace?.activeCafe.status === "active";
   const cafeId = workspace?.activeCafe.id ?? "";
   const branches = workspace?.branches ?? [];
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -54,6 +55,7 @@ export default function StaffPage() {
   return (
     <>
       <PageHeader title="Staff" description="Manage employee records and see which employees have login access." actions={createButton} />
+      {isOwner && !canRequestStaffEmail && <p className="text-sm text-slate-600">Staff setup and recovery emails are available after cafe activation.</p>}
       <div className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
         <TextField label="Search this page" type="search" placeholder="Name or job title" value={search} onChange={(event) => setSearch(event.target.value)} />
         <BranchField branches={branches} emptyLabel="All branches" value={branch} onChange={(event) => setBranch(event.target.value)} />
@@ -99,11 +101,11 @@ export default function StaffPage() {
                 {row.employmentStatus === "active" ? "Deactivate employment" : "Activate employment"}
               </Button>}
               {isOwner && assignableRole && <>
-                {row.employmentStatus === "active" && !active && !pending &&
+                {canRequestStaffEmail && row.employmentStatus === "active" && !active && !pending &&
                   accessButton("activate", row.loginState === "revoked" || member?.status === "suspended" ? "Reactivate login access" : "Activate login access")}
-                {row.employmentStatus === "active" && pending && accessButton("resend", "Resend account setup")}
+                {canRequestStaffEmail && row.employmentStatus === "active" && pending && accessButton("resend", "Resend account setup")}
                 {row.employmentStatus === "active" && (active || pending) && accessButton("manage", "Manage permissions")}
-                {row.employmentStatus === "active" && active && accessButton("reset", "Password reset")}
+                {canRequestStaffEmail && row.employmentStatus === "active" && active && accessButton("reset", "Password reset")}
                 {(active || pending || member?.status === "invited") && accessButton("revoke", "Revoke login access")}
               </>}
             </div>;

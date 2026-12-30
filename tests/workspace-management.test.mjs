@@ -18,6 +18,7 @@ const employee = (email, branchId = ids.main) => ({
 const staffRef = (id) => db.doc(`staffProfiles/${id}`);
 const inviteRef = (id) => db.doc(`staffAccessInvitations/${id}`);
 const membership = (id, uid) => db.doc(`cafeMemberships/${id}__${uid}`);
+const staffEmailBudget = (id = cafeId) => db.doc(`cafes/${id}/management/staffEmail`);
 
 function assertStatus(result, status = 200) {
   assert.equal(result.status, status, JSON.stringify(result.data));
@@ -28,6 +29,14 @@ async function codes(email, requestType) {
   const response = await fetch(`${localAuth}/emulator/v1/projects/demo-tastetrack/oobCodes`);
   assert.equal(response.status, 200);
   return (await response.json()).oobCodes.filter((code) => code.email === email && code.requestType === requestType);
+}
+
+async function ageSetupAttempts(id) {
+  const ref = staffEmailBudget();
+  const attempts = (await ref.get()).get("attempts");
+  await ref.update({ attempts: attempts.map((attempt) => attempt.staffId === id && attempt.kind === "setup"
+    ? { ...attempt, attemptedAt: Date.now() - 120_000 } : attempt) });
+  await inviteRef(id).update({ lastEmailAttemptAt: new Date(0) });
 }
 
 before(() => setup());
@@ -124,7 +133,7 @@ test("new staff setup reserves one seat, verifies the mailbox, blocks other iden
   await assert.rejects(getDocFromServer(doc(accounts.owner.firestore, "staffAccessInvitations", id)), { code: "permission-denied" });
   await assert.rejects(getDocFromServer(doc(accounts.owner.firestore, "cafes", cafeId, "management", "capacity")), { code: "permission-denied" });
   assertStatus(await staffInvite("accept", "outsider", id), 403);
-  await inviteRef(id).update({ lastEmailAttemptAt: new Date(0) });
+  await ageSetupAttempts(id);
   assert.equal(assertStatus(await access("resend", id)).email, "emulator");
   const reset = (await codes(email, "PASSWORD_RESET")).at(-1);
   const auth = getAuth(accounts.staff.client);
@@ -151,6 +160,11 @@ test("new staff setup reserves one seat, verifies the mailbox, blocks other iden
   assertStatus(await access("activate", id, "cafe_staff"), 409);
   assertStatus(await request("/api/staff", { body: { cafeId, id, action: "employment", status: "active" } }));
   assert.equal((await membership(cafeId, account.uid).get()).get("status"), "suspended");
+  const resetCount = (await codes(email, "PASSWORD_RESET")).length;
+  assert.equal(assertStatus(await access("activate", id, "cafe_staff")).email, "recent");
+  assert.equal((await inviteRef(id).get()).get("status"), "accepted");
+  assert.equal((await codes(email, "PASSWORD_RESET")).length, resetCount);
+  await ageSetupAttempts(id);
   assert.equal(assertStatus(await access("activate", id, "cafe_staff")).email, "emulator");
   assertStatus(await staffInvite("accept", "newStaff", id));
   assertStatus(await access("revoke", id));
@@ -266,4 +280,43 @@ test("employment and seat capacity enforce live subscription status and survive 
   assertStatus(await request("/api/workspace-usage", { who: "outsider", body: { cafeId } }), 403);
   await subscription.update({ status: "active", planId: "pro" });
   assertStatus(await access("activate", candidates.find((id) => id !== winner), "cafe_staff"));
+});
+
+test("pending cafe owners cannot prepare a staff identity, reserve an email or send setup", async () => {
+  const cafe = db.doc(`cafes/${ids.outside}`);
+  const id = randomUUID();
+  const email = `pending-${id}@example.invalid`;
+  const submit = (body) => request("/api/staff", { who: "outsider", body: { cafeId: ids.outside, id, ...body } });
+  await cafe.update({ status: "pending" });
+  try {
+    assertStatus(await submit({ action: "create", fields: employee(email, ids.outside) }));
+    assert.match(assertStatus(await submit({ operation: "access", action: "activate", role: "cafe_staff" }), 403).message, /active cafe/);
+    assert.equal((await inviteRef(id).get()).exists, false);
+    assert.equal((await staffEmailBudget(ids.outside).get()).exists, false);
+    await assert.rejects(adminAuth.getUserByEmail(email), { code: "auth/user-not-found" });
+    assert.equal((await codes(email, "PASSWORD_RESET")).length, 0);
+  } finally {
+    await cafe.update({ status: "active" });
+  }
+});
+
+test("concurrent staff invitations share one cafe email budget before account preparation", async () => {
+  const attemptedAt = Date.now() - 120_000;
+  const attempts = Array.from({ length: 19 }, () => ({ staffId: randomUUID(), kind: "recovery", attemptedAt }));
+  attempts.push({ staffId: randomUUID(), kind: "setup", attemptedAt: Date.now() - 86_500_000 });
+  await staffEmailBudget().set({ attempts });
+  const candidates = [randomUUID(), randomUUID()].map((id) => ({ id, email: `budget-${id}@example.invalid` }));
+  for (const { id, email } of candidates) assertStatus(await staffRecord("create", id, employee(email)));
+  const results = await Promise.all(candidates.map(({ id }) => access("activate", id, "cafe_staff")));
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 429], JSON.stringify(results));
+  const winner = candidates[results.findIndex(({ status }) => status === 200)];
+  const loser = candidates[results.findIndex(({ status }) => status === 429)];
+  assert.equal((await codes(winner.email, "PASSWORD_RESET")).length, 1);
+  assert.equal((await codes(loser.email, "PASSWORD_RESET")).length, 0);
+  assert.equal((await inviteRef(loser.id).get()).exists, false);
+  await assert.rejects(adminAuth.getUserByEmail(loser.email), { code: "auth/user-not-found" });
+  assert.equal((await staffEmailBudget().get()).get("attempts").length, 20);
+  await assert.rejects(getDocFromServer(doc(accounts.owner.firestore, staffEmailBudget().path)), { code: "permission-denied" });
+  assertStatus(await access("revoke", winner.id));
+  assertStatus(await access("activate", loser.id, "cafe_staff"), 429);
 });

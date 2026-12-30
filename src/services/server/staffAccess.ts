@@ -6,7 +6,7 @@ import {
 } from "@/constants/firestore";
 import { salesAdmin } from "@/services/server/firebaseAdmin";
 import { authorizeWorkspaceChange, salesId, SalesRequestError } from "@/services/server/salesAccess";
-import { requestStaffEmail } from "@/services/server/staffAccessEmail";
+import { requestStaffEmail, reserveStaffEmail, staffEmailIntervalMs } from "@/services/server/staffAccessEmail";
 import {
   isStaffRole, readStaffLink, requireStaffBranches, revokeStaffLink, staffInvitations, staffRoles, staffSeatUsage,
 } from "@/services/server/staffRecords";
@@ -15,7 +15,6 @@ import { capacityChange, requireCapacity, requireWorkspacePlan, workspaceAudit, 
 import { option, optionalEmail } from "@/utils/coreValidation";
 
 const inviteLifetimeMs = 7 * 86_400_000;
-const emailIntervalMs = 60_000;
 
 function authCode(error: unknown) {
   return error && typeof error === "object" && "code" in error ? error.code : null;
@@ -59,7 +58,11 @@ function requireActiveEmployee(staff: DocumentData) {
 }
 
 function emailRecentlyRequested(timestamp: unknown) {
-  return timestamp instanceof Timestamp && Date.now() - timestamp.toMillis() < emailIntervalMs;
+  return timestamp instanceof Timestamp && Date.now() - timestamp.toMillis() < staffEmailIntervalMs;
+}
+
+function requireActiveCafeForStaffEmail(status: unknown) {
+  if (status !== "active") throw new SalesRequestError("Staff setup and recovery emails require an active cafe.", 403);
 }
 
 async function assertEligibleAccount(transaction: Transaction, db: Firestore, uid: string) {
@@ -103,9 +106,12 @@ export async function writeStaffAccess(db: Firestore, uid: string, body: unknown
     }
 
     requireActiveEmployee(staff);
+    if (action !== "manage") requireActiveCafeForStaffEmail(actor.cafe.status);
     if (action === "reset") {
       if (!linkedUid || link?.member?.status !== "active") throw new SalesRequestError("This employee does not have active login access.", 409);
-      if (emailRecentlyRequested(staff.lastRecoveryAttemptAt)) return { kind: "recent" } as const;
+      if (emailRecentlyRequested(staff.lastRecoveryAttemptAt) || !(await reserveStaffEmail(transaction, db, cafeId, id, "recovery"))) {
+        return { kind: "recent" } as const;
+      }
       transaction.update(staffRef, { lastRecoveryAttemptAt: updatedAt });
       workspaceAudit(transaction, db, cafeId, uid, "staff.access.recoveryRequested", id);
       return { kind: "reset", linkedUid } as const;
@@ -134,15 +140,19 @@ export async function writeStaffAccess(db: Firestore, uid: string, body: unknown
     if (!email) throw new SalesRequestError("Save an employee email address first.");
 
     let generation = invitation.get("generation") as string | undefined;
+    const reservesSeat = link?.member?.status !== "invited";
     if (!pending) {
       await transaction.get(capacity);
-      const reservesSeat = link?.member?.status !== "invited";
       const [duplicates, seatUsage] = await Promise.all([
         transaction.get(db.collection(staffInvitations).where("cafeId", "==", cafeId).where("email", "==", email).where("status", "==", "pending").limit(1)),
         reservesSeat && plan.limits.staff !== null ? staffSeatUsage(transaction, db, cafeId) : null,
       ]);
       if (!duplicates.empty) throw new SalesRequestError("An employee record already has pending setup for this email.", 409);
       if (seatUsage !== null) requireCapacity(plan, "staff", seatUsage, "staff login seats");
+    }
+    // Reserve before any Firebase account preparation or email request. Retries share the same cafe budget.
+    if (!(await reserveStaffEmail(transaction, db, cafeId, id, "setup"))) return { kind: "recent" } as const;
+    if (!pending) {
       const expiresAt = Timestamp.fromMillis(Date.now() + inviteLifetimeMs);
       generation = randomUUID();
       transaction.set(inviteRef, { cafeId, staffId: id, email, candidateUid: null, role, ownerUid: uid,
@@ -167,8 +177,9 @@ export async function writeStaffAccess(db: Firestore, uid: string, body: unknown
   if (!availableIdentity(account, prepared.email)) {
     throw new SalesRequestError("The Firebase account is unavailable or has changed email. Review the account before continuing.", 409);
   }
-  const scheduleEmail = await runIdempotentTransaction(db, async (transaction) => {
-    await authorizeWorkspaceChange(transaction, db, uid, cafeId, "staff:manage");
+  await runIdempotentTransaction(db, async (transaction) => {
+    const actor = await authorizeWorkspaceChange(transaction, db, uid, cafeId, "staff:manage");
+    requireActiveCafeForStaffEmail(actor.cafe.status);
     const [profile, invite] = await transaction.getAll(staffRef, inviteRef);
     const staff = profile.data();
     requireEmployee(staff, cafeId);
@@ -185,7 +196,6 @@ export async function writeStaffAccess(db: Firestore, uid: string, body: unknown
     if (link.member && link.member.staffProfileId !== id && staff.userId !== account.uid) {
       throw new SalesRequestError("This account already has a membership in this cafe. Review the existing staff link.", 409);
     }
-    if (emailRecentlyRequested(invite.get("lastEmailAttemptAt"))) return false;
     const updatedAt = FieldValue.serverTimestamp();
     const expiresAt = Timestamp.fromMillis(Date.now() + inviteLifetimeMs);
     // An unverified pre-existing account can have a password that was set by someone other than the mailbox owner.
@@ -194,9 +204,8 @@ export async function writeStaffAccess(db: Firestore, uid: string, body: unknown
     transaction.update(inviteRef, { candidateUid: account.uid, credentialNotBefore, lastEmailAttemptAt: updatedAt, expiresAt, updatedAt });
     transaction.update(staffRef, { loginInviteExpiresAt: expiresAt, updatedAt });
     workspaceAudit(transaction, db, cafeId, uid, "staff.access.setupRequested", id);
-    return true;
   });
-  return { id, email: scheduleEmail ? await requestStaffEmail(prepared.email) : "recent" };
+  return { id, email: await requestStaffEmail(prepared.email) };
 }
 
 async function verifiedAccount(identity: DecodedIdToken) {
